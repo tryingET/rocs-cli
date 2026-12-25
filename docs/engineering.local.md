@@ -10,7 +10,7 @@ type: "reference"
 ## Upstream
 
 - Source: `core/engineering-core`
-- Release pin: `v0.12.2` (`27ff32a529b6da6b27051e97fdb1d95a0a9be4ae`)
+- Release pin: `v0.14.0` (`4462b5799a33f2f8f808b41dca9246e468b99a7e`)
 - Policy: `policy/engineering-lane.json`
 
 ## Selected guidance
