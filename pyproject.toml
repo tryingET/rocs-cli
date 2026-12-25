@@ -3,7 +3,7 @@ name = "rocs-cli"
 version = "0.4.7"
 description = "Minimal ROCS CLI for ai-society"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 dependencies = [
   "pyyaml>=6.0.0",
   "rich>=13.0.0",
@@ -30,26 +30,38 @@ where = ["src"]
 [tool.setuptools.package-data]
 rocs_cli = ["_bootstrap_assets/*"]
 
+[dependency-groups]
+dev = ["pytest==9.1.1", "ruff==0.16.8", "ty==0.0.81"]
+
+[tool.uv]
+required-version = ">=0.12.0"
+exclude-newer = "7 days"
+
 [tool.ruff]
-target-version = "py311"
-line-length = 120
+target-version = "py314"
+line-length = 100
 extend-exclude = [
-  "artifacts",
-  "build",
-  "src/rocs_cli.egg-info",
+  "artifacts", "build", "docs", "src/rocs_cli.egg-info",
+  "scripts/decision98_b0_*.py", "tests/verify_semantic_router_compatibility.py",
+  "src/rocs_cli/_semantic_*_schema.py",
 ]
 
 [tool.ruff.lint]
-select = ["E", "F"]
-ignore = ["E501"]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 
-[tool.ty]
+[tool.ty.src]
+include = ["src", "tests", "scripts"]
+exclude = ["scripts/decision98_b0_*.py", "tests/verify_semantic_router_compatibility.py"]
 
 [tool.ty.environment]
-python-version = "3.11"
+python-version = "3.14"
 
-[tool.uv]
-# Project-level quarantine: uv.lock records its resolution options, so declaring the
-# quarantine here keeps the lock identical with or without a user-level
-# ~/.config/uv/uv.toml (engineering-core AK5775/AK5998).
-exclude-newer = "7 days"
+[tool.ty.rules]
+all = "error"
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]
