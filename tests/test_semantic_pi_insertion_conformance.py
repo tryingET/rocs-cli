@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKET = ROOT / "docs" / "project" / "semantic-pi-insertion-evidence-v1"
@@ -49,15 +50,16 @@ def frozen_aggregate(root: Path) -> str:
     rows = bytearray()
     for name in sorted(FROZEN_PATHS, key=lambda value: value.encode("utf-8")):
         raw = (root / name).read_bytes()
-        rows.extend(f"{name}\t{len(raw)}\t{hashlib.sha256(raw).hexdigest()}\n".encode("utf-8"))
+        rows.extend(f"{name}\t{len(raw)}\t{hashlib.sha256(raw).hexdigest()}\n".encode())
     return hashlib.sha256(rows).hexdigest()
 
 
-def resolve_pointer(root: object, ref: str) -> object:
+def resolve_pointer(root: dict[str, Any], ref: str) -> dict[str, Any]:
     value = root
     for raw in ref.removeprefix("#/").split("/"):
         key = raw.replace("~1", "/").replace("~0", "~")
-        value = value[key]  # type: ignore[index]
+        value = value[key]
+        assert isinstance(value, dict)
     return value
 
 
@@ -70,19 +72,26 @@ def run_validator(root: Path, language: str) -> subprocess.CompletedProcess[str]
     )
     environment = os.environ.copy()
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    return subprocess.run(command, cwd=root, env=environment, text=True, capture_output=True, check=False)
+    return subprocess.run(
+        command, cwd=root, env=environment, text=True, capture_output=True, check=False
+    )
 
 
-def schema_accepts(instance: object, definition: dict, root: dict) -> bool:
+def schema_accepts(instance: object, definition: dict[str, Any], root: dict[str, Any]) -> bool:
     if "$ref" in definition and not schema_accepts(
-        instance, resolve_pointer(root, definition["$ref"]), root,  # type: ignore[arg-type]
+        instance,
+        resolve_pointer(root, definition["$ref"]),
+        root,
     ):
         return False
-    if "oneOf" in definition and sum(
-        schema_accepts(instance, choice, root) for choice in definition["oneOf"]
-    ) != 1:
+    if (
+        "oneOf" in definition
+        and sum(schema_accepts(instance, choice, root) for choice in definition["oneOf"]) != 1
+    ):
         return False
-    if "const" in definition and (type(instance) is not type(definition["const"]) or instance != definition["const"]):
+    if "const" in definition and (
+        type(instance) is not type(definition["const"]) or instance != definition["const"]
+    ):
         return False
     if "enum" in definition and instance not in definition["enum"]:
         return False
@@ -102,9 +111,14 @@ def schema_accepts(instance: object, definition: dict, root: dict) -> bool:
         properties = definition.get("properties", {})
         if any(key not in instance for key in definition.get("required", [])):
             return False
-        if definition.get("additionalProperties") is False and any(key not in properties for key in instance):
+        if definition.get("additionalProperties") is False and any(
+            key not in properties for key in instance
+        ):
             return False
-        if any(key in instance and not schema_accepts(instance[key], child, root) for key, child in properties.items()):
+        if any(
+            key in instance and not schema_accepts(instance[key], child, root)
+            for key, child in properties.items()
+        ):
             return False
     return True
 
@@ -121,7 +135,9 @@ def copy_validator_candidate(candidate: Path) -> Path:
         destination = candidate / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, destination)
-    shutil.copy2(ROOT / "scripts" / "tool_versions.json", candidate / "scripts" / "tool_versions.json")
+    shutil.copy2(
+        ROOT / "scripts" / "tool_versions.json", candidate / "scripts" / "tool_versions.json"
+    )
     return candidate / "docs" / "project" / "semantic-pi-insertion-evidence-v1-vectors.json"
 
 
@@ -136,7 +152,9 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
         self.assertEqual(vectors["accepted_object_aggregate_sha256"], ACCEPTED_AGGREGATE)
         tools = json.loads((ROOT / "scripts" / "tool_versions.json").read_text("utf-8"))
         self.assertRegex(tools["node"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
-        runtime = subprocess.run(["node", "--version"], text=True, capture_output=True, check=True).stdout.strip()
+        runtime = subprocess.run(
+            ["node", "--version"], text=True, capture_output=True, check=True
+        ).stdout.strip()
         self.assertEqual(runtime, f"v{tools['node']}")
 
     def test_bundle_has_exactly_six_closed_local_ref_schemas_and_eight_domains(self) -> None:
@@ -144,7 +162,9 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
         self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
         self.assertEqual(tuple(schema["$defs"]), SCHEMA_NAMES)
         self.assertEqual(tuple(schema["x-digest-domains"]), DOMAINS)
-        self.assertEqual([row["$ref"] for row in schema["oneOf"]], [f"#/$defs/{name}" for name in SCHEMA_NAMES])
+        self.assertEqual(
+            [row["$ref"] for row in schema["oneOf"]], [f"#/$defs/{name}" for name in SCHEMA_NAMES]
+        )
         for name, definition in schema["$defs"].items():
             self.assertEqual(definition["properties"]["schema"]["const"], name)
 
@@ -194,16 +214,30 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
             for event in fixture["events"]:
                 with self.subTest(source="fixture", owner=fixture["id"], event=event):
                     self.assertTrue(schema_accepts(event, host_event, schema))
-                    matches = int(schema_accepts(event, protocol_event, schema)) + int(schema_accepts(event, fixture_control, schema))
+                    matches = int(schema_accepts(event, protocol_event, schema)) + int(
+                        schema_accepts(event, fixture_control, schema)
+                    )
                     self.assertEqual(matches, 1)
 
         invalid_protocol = (
             {"at_hook": "after_applied", "kind": "abort_signal", "value": "set"},
             {"at_hook": "during_prepare", "kind": "abort_signal", "value": "true"},
             {"at_hook": "after_witness", "kind": "advance_monotonic_ns", "value": "deadline"},
-            {"at_hook": "after_witness", "kind": "advance_monotonic_ns", "value": "9007199254740992"},
-            {"at_hook": "before_reservation", "kind": "replace_registration_component_id", "value": "another-component"},
-            {"at_hook": "after_applied", "kind": "replace_ack_issuer", "value": "pi-ontology-workflows"},
+            {
+                "at_hook": "after_witness",
+                "kind": "advance_monotonic_ns",
+                "value": "9007199254740992",
+            },
+            {
+                "at_hook": "before_reservation",
+                "kind": "replace_registration_component_id",
+                "value": "another-component",
+            },
+            {
+                "at_hook": "after_applied",
+                "kind": "replace_ack_issuer",
+                "value": "pi-ontology-workflows",
+            },
             {"at_hook": "during_applied", "kind": "completion_attempt", "value": "reentry"},
         )
         invalid_host = (
@@ -245,10 +279,14 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
         for field in ("input_bytes_base64", "contribution_bytes_base64"):
             for value in canonical:
                 with self.subTest(surface=field, canonical=value):
-                    self.assertTrue(schema_accepts(dict(baseline, **{field: value}), case_schema, schema))
+                    self.assertTrue(
+                        schema_accepts(dict(baseline, **{field: value}), case_schema, schema)
+                    )
             for value in noncanonical:
                 with self.subTest(surface=field, noncanonical=value):
-                    self.assertFalse(schema_accepts(dict(baseline, **{field: value}), case_schema, schema))
+                    self.assertFalse(
+                        schema_accepts(dict(baseline, **{field: value}), case_schema, schema)
+                    )
 
         base64_events = (
             ("during_prepare", "prepare_return_base64"),
@@ -284,7 +322,19 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
                     (local_imports if target == "python" else standard_imports).add(target)
         self.assertLessEqual(
             standard_imports,
-            {"__future__", "base64", "binascii", "hashlib", "json", "re", "struct", "sys", "unicodedata", "pathlib", "typing"},
+            {
+                "__future__",
+                "base64",
+                "binascii",
+                "hashlib",
+                "json",
+                "re",
+                "struct",
+                "sys",
+                "unicodedata",
+                "pathlib",
+                "typing",
+            },
         )
         self.assertEqual(local_imports, {"python"})
 
@@ -314,7 +364,9 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
 
         protocol_tree = ast.parse((PACKET / "python" / "protocol.py").read_text("utf-8"))
         python_runner = next(
-            node for node in protocol_tree.body if isinstance(node, ast.FunctionDef) and node.name == "run_attempt"
+            node
+            for node in protocol_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "run_attempt"
         )
         spec_keys = {
             node.slice.value
@@ -327,7 +379,11 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
         }
         self.assertFalse({"id", "expected"} & spec_keys)
         node_protocol = node_sources[PACKET / "node" / "protocol.mjs"]
-        node_runner = node_protocol[node_protocol.index("function runAttempt"):node_protocol.index("export { runAttempt }")]
+        node_runner = node_protocol[
+            node_protocol.index("function runAttempt") : node_protocol.index(
+                "export { runAttempt }"
+            )
+        ]
         self.assertNotRegex(node_runner, r"\bspec\s*(?:\.id|\[\s*['\"]id['\"]\s*\])")
         self.assertNotRegex(node_runner, r"\bspec\s*(?:\.expected|\[\s*['\"]expected['\"]\s*\])")
 
@@ -371,8 +427,12 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
             vectors_path = copy_validator_candidate(candidate)
             pristine = json.loads(vectors_path.read_text("utf-8"))
             wrong_expected = json.loads(json.dumps(pristine))
-            wrong_expected["cases"][0]["expected"]["error_or_null"]["error_code"] = "internal_failure"
-            vectors_path.write_text(json.dumps(wrong_expected, ensure_ascii=False, indent=2) + "\n", "utf-8")
+            wrong_expected["cases"][0]["expected"]["error_or_null"]["error_code"] = (
+                "internal_failure"
+            )
+            vectors_path.write_text(
+                json.dumps(wrong_expected, ensure_ascii=False, indent=2) + "\n", "utf-8"
+            )
             for language in ("python", "node"):
                 with self.subTest(language=language, mutation="expected"):
                     completed = run_validator(candidate, language)
@@ -381,7 +441,9 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
 
             renamed = json.loads(json.dumps(pristine))
             renamed["cases"][0]["id"] = "aaa-abort-before-witness"
-            vectors_path.write_text(json.dumps(renamed, ensure_ascii=False, indent=2) + "\n", "utf-8")
+            vectors_path.write_text(
+                json.dumps(renamed, ensure_ascii=False, indent=2) + "\n", "utf-8"
+            )
             for language in ("python", "node"):
                 with self.subTest(language=language, mutation="case-id"):
                     completed = run_validator(candidate, language)
@@ -394,12 +456,16 @@ class SemanticPiInsertionConformanceTests(unittest.TestCase):
             candidate = Path(raw) / "repo"
             vectors_path = copy_validator_candidate(candidate)
             vectors = json.loads(vectors_path.read_text("utf-8"))
-            target = next(case for case in vectors["cases"] if case["id"] == "valid-single-insertion")
+            target = next(
+                case for case in vectors["cases"] if case["id"] == "valid-single-insertion"
+            )
             target["events"] = [
                 {"at_hook": "after_witness", "kind": "advance_monotonic_ns", "value": "1000"},
                 {"at_hook": "during_applied", "kind": "invoke_nested_prompt", "value": "attempt"},
             ]
-            vectors_path.write_text(json.dumps(vectors, ensure_ascii=False, indent=2) + "\n", "utf-8")
+            vectors_path.write_text(
+                json.dumps(vectors, ensure_ascii=False, indent=2) + "\n", "utf-8"
+            )
             for language in ("python", "node"):
                 with self.subTest(language=language):
                     completed = run_validator(candidate, language)

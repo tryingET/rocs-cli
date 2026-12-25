@@ -3,10 +3,10 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from rocs_cli.frontmatter import load_frontmatter, write_doc
 from rocs_cli.model import OntDoc
-
 
 CONCEPT_KEY_ORDER = [
     "id",
@@ -43,8 +43,8 @@ class NormalizeChange:
     changed: bool
 
 
-def _reorder_keys(d: dict, order: list[str]) -> dict:
-    out: dict = {}
+def _reorder_keys(d: dict[str, Any], order: list[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
     for k in order:
         if k in d:
             out[k] = d[k]
@@ -105,7 +105,11 @@ def normalize_tree(
     if not src_root.exists():
         return changes
     if documents is None:
-        candidates = [(path, None) for path in sorted((src_root / "reference").rglob("*.md")) if path.name != "README.md"]
+        candidates = [
+            (path, None)
+            for path in sorted((src_root / "reference").rglob("*.md"))
+            if path.name != "README.md"
+        ]
     else:
         candidates = [(doc.path, doc) for doc in sorted(documents, key=lambda item: str(item.path))]
     for path, admitted_doc in candidates:

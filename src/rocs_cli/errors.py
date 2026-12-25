@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import override
 
 
 @dataclass
@@ -14,7 +15,8 @@ class RocsCliError(Exception):
     kind: str
     message: str
     exit_code: int = 1
-    details: dict | None = None
+    details: dict[str, object] | None = None
 
+    @override
     def __str__(self) -> str:  # pragma: no cover
         return self.message

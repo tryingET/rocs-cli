@@ -2,222 +2,43 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
-import shutil
 import json
 import os
 import secrets
+import shutil
 import stat
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TextIO
 
 import yaml
 
 from rocs_cli.errors import RocsCliError
-
-
-KNOWN_COMPANIES: tuple[str, ...] = ("holdingco", "softwareco", "healthco")
-
-ROCS_OUTPUT_ROOT_ENV = "ROCS_OUTPUT_ROOT"
-ROCS_OUTPUT_MARKER = ".rocs-output-root.json"
-ROCS_OUTPUT_MARKER_SCHEMA = "rocs-managed-output-root/1"
-MANAGED_OUTPUT_FILES = frozenset({
-    "authority-receipt.json", "authority-receipt.validate.json",
-    "authority-receipt.build.json", "resolve.json", "summary.json",
-    "id_index.json", "graph.json", "graph.dot", "graph.excalidraw-cli.json",
-    "graph.excalidraw.json", "diff.json",
-})
-MANAGED_OUTPUT_LOCK = ".authority-receipt.lock"
-
-
-def _root_layout_source_surfaces(root: Path) -> tuple[Path, ...]:
-    manifest = root / "manifest.yaml"
-    if not manifest.exists():
-        manifest = root / "manifest.yml"
-    surfaces: list[Path] = [root / "manifest.yaml", root / "manifest.yml"]
-    try:
-        mode = os.lstat(manifest).st_mode
-        if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
-            raise RocsCliError(kind="config", message="root ontology manifest must be regular")
-        payload = yaml.safe_load(manifest.read_text("utf-8")) or {}
-    except FileNotFoundError:
-        return (*surfaces, root / "src")
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
-        raise RocsCliError(kind="config", message="unable to inspect root ontology source paths") from exc
-    rocs = payload.get("rocs") if isinstance(payload, dict) else None
-    layers = rocs.get("layers") if isinstance(rocs, dict) else None
-    found = False
-    if isinstance(layers, list):
-        for layer in layers:
-            if isinstance(layer, dict) and "path" in layer:
-                value = Path(str(layer["path"]))
-                source = value if value.is_absolute() else root / value
-                surfaces.append(source.resolve(strict=False))
-                found = True
-    if not found:
-        surfaces.append(root / "src")
-    return tuple(surfaces)
-
-
-def configured_output_root(root: Path, ontology: Path) -> Path | None:
-    """Resolve and preflight the explicit parent-owned managed output directory."""
-    raw = (os.environ.get(ROCS_OUTPUT_ROOT_ENV) or "").strip()
-    if not raw:
-        return None
-    lexical = Path(raw).expanduser()
-    if ".." in lexical.parts:
-        raise RocsCliError(kind="config", message="ROCS_OUTPUT_ROOT may not traverse with '..'")
-    root = root.expanduser().resolve()
-    ontology = ontology.expanduser().resolve()
-    candidate = lexical if lexical.is_absolute() else root / lexical
-    try:
-        lexical_rel = candidate.absolute().relative_to(root)
-    except ValueError as exc:
-        raise RocsCliError(kind="config", message="ROCS_OUTPUT_ROOT must stay inside --repo") from exc
-    current = root
-    for part in lexical_rel.parts:
-        current /= part
-        try:
-            mode = os.lstat(current).st_mode
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            raise RocsCliError(kind="config", message=f"ROCS_OUTPUT_ROOT path is unreadable: {current}") from exc
-        if stat.S_ISLNK(mode):
-            raise RocsCliError(kind="config", message=f"ROCS_OUTPUT_ROOT path is a symlink: {current}")
-        if not stat.S_ISDIR(mode):
-            raise RocsCliError(kind="config", message=f"ROCS_OUTPUT_ROOT path is not a directory: {current}")
-    resolved = candidate.resolve(strict=False)
-    try:
-        rel = resolved.relative_to(root)
-    except ValueError as exc:
-        raise RocsCliError(kind="config", message="ROCS_OUTPUT_ROOT must stay inside --repo") from exc
-    if not rel.parts:
-        raise RocsCliError(kind="config", message="ROCS_OUTPUT_ROOT may not be the repository root")
-    if lexical_rel.parts[0] in {".git", "scripts"} or rel.parts[0] in {".git", "scripts"}:
-        raise RocsCliError(kind="config", message=f"ROCS_OUTPUT_ROOT uses reserved path: {rel.parts[0]}")
-    protected = _root_layout_source_surfaces(root) if ontology == root else (ontology,)
-    if any(resolved == item or _is_within(resolved, item) or _is_within(item, resolved) for item in protected):
-        raise RocsCliError(kind="config", message="ROCS_OUTPUT_ROOT must be disjoint from ontology source")
-    return resolved
-
-
-def _is_within(path: Path, parent: Path) -> bool:
-    return path.is_relative_to(parent)
-
-
-def _is_managed_transient(name: str) -> bool:
-    for base in MANAGED_OUTPUT_FILES:
-        prefix = f".{base}.rocs-"
-        if name.startswith(prefix):
-            pid, separator, token = name[len(prefix):].partition("-")
-            return bool(separator and pid.isascii() and pid.isdigit() and not pid.startswith("0")
-                        and len(token) == 12 and all(ch in "0123456789abcdef" for ch in token))
-    return False
-
-
-def _cleanup_quarantine_identity(name: str) -> tuple[int, int] | None:
-    prefix = ".rocs-cleanup-quarantine-"
-    parts = name[len(prefix):].split("-") if name.startswith(prefix) else []
-    if len(parts) != 4:
-        return None
-    device, inode, pid, token = parts
-    if not (device and inode and all(ch in "0123456789abcdef" for ch in device + inode)
-            and pid.isascii() and pid.isdigit() and not pid.startswith("0")
-            and len(token) == 24 and all(ch in "0123456789abcdef" for ch in token)):
-        return None
-    return int(device, 16), int(inode, 16)
-
-
-def _require_managed_output_file(path: Path, configured: Path) -> str:
-    try:
-        relative = path.expanduser().absolute().relative_to(configured)
-    except ValueError as exc:
-        raise RocsCliError(kind="config", message="managed output file escapes configured root") from exc
-    if len(relative.parts) != 1 or relative.name not in MANAGED_OUTPUT_FILES | {MANAGED_OUTPUT_LOCK}:
-        raise RocsCliError(kind="config", message=f"unknown managed output filename: {relative.as_posix()}")
-    return relative.name
-
-
-def _output_marker_payload(root: Path, output: Path) -> dict[str, object]:
-    return {"schema": ROCS_OUTPUT_MARKER_SCHEMA, "purpose": "rocs-managed-output", "path": output.relative_to(root).as_posix()}
-
-
-_DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-
-
-def _listdir_at(descriptor: int) -> list[str]:
-    scan = os.open(".", _DIRECTORY_FLAGS, dir_fd=descriptor)
-    try:
-        return sorted(os.listdir(scan))
-    finally:
-        os.close(scan)
-
-
-def _stat_identity(value: os.stat_result) -> tuple[int, ...]:
-    return (value.st_dev, value.st_ino, value.st_mode, value.st_nlink,
-            value.st_size, value.st_mtime_ns, value.st_ctime_ns)
-
-
-@contextlib.contextmanager
-def _external_output_fds(root: Path, output: Path, *, create: bool):
-    root = root.expanduser().resolve()
-    output = output.expanduser().absolute()
-    parts = output.relative_to(root).parts
-    descriptors = [os.open(root, _DIRECTORY_FLAGS)]
-    try:
-        for part in parts:
-            try:
-                descriptor = os.open(part, _DIRECTORY_FLAGS, dir_fd=descriptors[-1])
-            except FileNotFoundError:
-                if not create:
-                    raise
-                os.mkdir(part, 0o755, dir_fd=descriptors[-1])
-                descriptor = os.open(part, _DIRECTORY_FLAGS, dir_fd=descriptors[-1])
-            except OSError as exc:
-                raise RocsCliError(
-                    kind="config", message=f"external ROCS output path is unsafe: {output}"
-                ) from exc
-            descriptors.append(descriptor)
-    except BaseException:
-        for descriptor in reversed(descriptors):
-            os.close(descriptor)
-        raise
-    try:
-        yield descriptors[-1], descriptors[-2], parts[-1]
-    finally:
-        for descriptor in reversed(descriptors):
-            os.close(descriptor)
-
-
-def _read_marker_at(
-    root: Path, output: Path, descriptor: int
-) -> tuple[dict[str, object], tuple[int, ...]]:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        marker_fd = os.open(ROCS_OUTPUT_MARKER, flags, dir_fd=descriptor)
-    except FileNotFoundError as exc:
-        raise RocsCliError(kind="config", message=f"external ROCS output root is unmarked: {output}") from exc
-    except OSError as exc:
-        raise RocsCliError(kind="config", message="external ROCS output marker path is unsafe") from exc
-    try:
-        marker_stat = os.fstat(marker_fd)
-        if not stat.S_ISREG(marker_stat.st_mode) or marker_stat.st_nlink != 1:
-            raise RocsCliError(kind="config", message="external ROCS output marker is not a private regular file")
-        data = os.read(marker_fd, 16385)
-        if len(data) > 16384:
-            raise RocsCliError(kind="config", message="external ROCS output marker is too large")
-        payload = json.loads(data.decode("utf-8"))
-        marker_after = os.fstat(marker_fd)
-        if _stat_identity(marker_stat) != _stat_identity(marker_after):
-            raise RocsCliError(kind="config", message="external ROCS output marker changed during read")
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise RocsCliError(kind="config", message="external ROCS output marker is invalid") from exc
-    finally:
-        os.close(marker_fd)
-    expected = _output_marker_payload(root, output)
-    if payload != expected:
-        raise RocsCliError(kind="config", message="external ROCS output marker identity mismatch")
-    return payload, _stat_identity(marker_after)
+from rocs_cli.managed_descriptors import (
+    _cleanup_inventory,
+    _external_output_fds,
+    _listdir_at,
+    _output_marker_payload,
+    _read_marker_at,
+    _stat_identity,
+    _verify_external_binding,
+)
+from rocs_cli.managed_paths import KNOWN_COMPANIES as KNOWN_COMPANIES
+from rocs_cli.managed_paths import MANAGED_OUTPUT_FILES as MANAGED_OUTPUT_FILES
+from rocs_cli.managed_paths import MANAGED_OUTPUT_LOCK as MANAGED_OUTPUT_LOCK
+from rocs_cli.managed_paths import ROCS_OUTPUT_MARKER as ROCS_OUTPUT_MARKER
+from rocs_cli.managed_paths import ROCS_OUTPUT_MARKER_SCHEMA as ROCS_OUTPUT_MARKER_SCHEMA
+from rocs_cli.managed_paths import ROCS_OUTPUT_ROOT_ENV as ROCS_OUTPUT_ROOT_ENV
+from rocs_cli.managed_paths import (
+    _is_within,
+    _require_managed_output_file,
+)
+from rocs_cli.managed_paths import configured_output_root as configured_output_root
+from rocs_cli.managed_paths import infer_company_from_parts as infer_company_from_parts
+from rocs_cli.managed_paths import managed_path_blocker as managed_path_blocker
+from rocs_cli.managed_paths import (
+    workspace_company_inference_is_ambiguous as workspace_company_inference_is_ambiguous,
+)
 
 
 def _ensure_marker_at(root: Path, output: Path, descriptor: int) -> None:
@@ -226,9 +47,19 @@ def _ensure_marker_at(root: Path, output: Path, descriptor: int) -> None:
         _read_marker_at(root, output, descriptor)
         return
     if names:
-        raise RocsCliError(kind="config", message=f"external ROCS output root is nonempty and unmarked: {output}")
-    payload = (json.dumps(_output_marker_payload(root, output), indent=2, sort_keys=True) + "\n").encode()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        raise RocsCliError(
+            kind="config", message=f"external ROCS output root is nonempty and unmarked: {output}"
+        )
+    payload = (
+        json.dumps(_output_marker_payload(root, output), indent=2, sort_keys=True) + "\n"
+    ).encode()
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
     try:
         marker_fd = os.open(ROCS_OUTPUT_MARKER, flags, 0o644, dir_fd=descriptor)
     except FileExistsError:
@@ -240,13 +71,6 @@ def _ensure_marker_at(root: Path, output: Path, descriptor: int) -> None:
     finally:
         os.close(marker_fd)
     os.fsync(descriptor)
-
-
-def _verify_external_binding(root: Path, output: Path, before: os.stat_result) -> None:
-    with _external_output_fds(root, output, create=False) as (current, _parent, _name):
-        after = os.fstat(current)
-        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
-            raise RocsCliError(kind="config", message="external ROCS output root changed during operation")
 
 
 def ensure_external_output_root(root: Path, output: Path) -> Path:
@@ -262,33 +86,6 @@ def ensure_external_output_root(root: Path, output: Path) -> Path:
     return output
 
 
-def _cleanup_inventory(descriptor: int) -> tuple[dict[str, tuple[int, ...]], set[str]]:
-    identities: dict[str, tuple[int, ...]] = {}
-    deletable: set[str] = set()
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    for entry in _listdir_at(descriptor):
-        quarantine_identity = _cleanup_quarantine_identity(entry)
-        delete = entry in MANAGED_OUTPUT_FILES or _is_managed_transient(entry) or quarantine_identity is not None
-        if not delete and entry not in {ROCS_OUTPUT_MARKER, MANAGED_OUTPUT_LOCK}:
-            raise RocsCliError(kind="config", message=f"external ROCS output contains unknown file: {entry}")
-        try:
-            file_fd = os.open(entry, flags, dir_fd=descriptor)
-        except OSError as exc:
-            raise RocsCliError(kind="config", message=f"external ROCS output entry is unsafe: {entry}") from exc
-        try:
-            opened = os.fstat(file_fd)
-            if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
-                raise RocsCliError(kind="config", message=f"external ROCS output entry is not private: {entry}")
-            identities[entry] = _stat_identity(opened)
-            if quarantine_identity is not None and (opened.st_dev, opened.st_ino) != quarantine_identity:
-                raise RocsCliError(kind="config", message=f"cleanup quarantine identity mismatch: {entry}")
-            if delete:
-                deletable.add(entry)
-        finally:
-            os.close(file_fd)
-    return identities, deletable
-
-
 def _rename_noreplace(descriptor: int, source: str, target: str) -> None:
     renameat2 = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
     if renameat2 is None:
@@ -301,15 +98,25 @@ def _rename_noreplace(descriptor: int, source: str, target: str) -> None:
 def _quarantine_unlink(
     descriptor: int, entry: str, file_fd: int, identity: tuple[int, ...]
 ) -> None:
-    quarantine = (f".rocs-cleanup-quarantine-{identity[0]:x}-{identity[1]:x}-"
-                  f"{os.getpid()}-{secrets.token_hex(12)}")
+    quarantine = (
+        f".rocs-cleanup-quarantine-{identity[0]:x}-{identity[1]:x}-"
+        f"{os.getpid()}-{secrets.token_hex(12)}"
+    )
     _rename_noreplace(descriptor, entry, quarantine)
     moved = os.stat(quarantine, dir_fd=descriptor, follow_symlinks=False)
     pinned = os.fstat(file_fd)
-    pinned_identity = (pinned.st_dev, pinned.st_ino, pinned.st_mode,
-                       pinned.st_nlink, pinned.st_size, pinned.st_mtime_ns)
-    if ((moved.st_dev, moved.st_ino) != (pinned.st_dev, pinned.st_ino)
-            or pinned_identity != identity[:-1]):
+    pinned_identity = (
+        pinned.st_dev,
+        pinned.st_ino,
+        pinned.st_mode,
+        pinned.st_nlink,
+        pinned.st_size,
+        pinned.st_mtime_ns,
+    )
+    if (moved.st_dev, moved.st_ino) != (
+        pinned.st_dev,
+        pinned.st_ino,
+    ) or pinned_identity != identity[:-1]:
         raise RocsCliError(kind="config", message=f"external ROCS output changed: {entry}")
     os.unlink(quarantine, dir_fd=descriptor)
 
@@ -329,10 +136,14 @@ def clear_managed_output_root(
         before = os.fstat(descriptor)
         first, first_deletable = _cleanup_inventory(descriptor)
         if first.get(ROCS_OUTPUT_MARKER) != marker_identity:
-            raise RocsCliError(kind="config", message="external ROCS output marker changed after validation")
+            raise RocsCliError(
+                kind="config", message="external ROCS output marker changed after validation"
+            )
         second, deletable = _cleanup_inventory(descriptor)
         if first != second or first_deletable != deletable:
-            raise RocsCliError(kind="config", message="external ROCS output changed during cleanup preflight")
+            raise RocsCliError(
+                kind="config", message="external ROCS output changed during cleanup preflight"
+            )
         _verify_external_binding(root, configured, before)
         if dry_run:
             return
@@ -341,16 +152,26 @@ def clear_managed_output_root(
             for entry in sorted(deletable):
                 fd = os.open(entry, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=descriptor)
                 current = os.fstat(fd)
-                current_identity = (current.st_dev, current.st_ino, current.st_mode,
-                                    current.st_nlink, current.st_size,
-                                    current.st_mtime_ns, current.st_ctime_ns)
+                current_identity = (
+                    current.st_dev,
+                    current.st_ino,
+                    current.st_mode,
+                    current.st_nlink,
+                    current.st_size,
+                    current.st_mtime_ns,
+                    current.st_ctime_ns,
+                )
                 if current_identity != second[entry] or current.st_nlink != 1:
                     os.close(fd)
-                    raise RocsCliError(kind="config", message=f"external ROCS output changed: {entry}")
+                    raise RocsCliError(
+                        kind="config", message=f"external ROCS output changed: {entry}"
+                    )
                 opened[entry] = fd
             current, current_deletable = _cleanup_inventory(descriptor)
             if current != second or current_deletable != deletable:
-                raise RocsCliError(kind="config", message="external ROCS output changed before cleanup")
+                raise RocsCliError(
+                    kind="config", message="external ROCS output changed before cleanup"
+                )
             for entry, fd in opened.items():
                 _quarantine_unlink(descriptor, entry, fd, second[entry])
         finally:
@@ -365,7 +186,7 @@ def clear_managed_output_root(
 
 
 @contextlib.contextmanager
-def open_managed_output(root: Path, path: Path, mode: str):
+def open_managed_output(root: Path, path: Path, mode: Literal["r", "a+"]) -> Iterator[TextIO]:
     root = root.expanduser().resolve()
     configured = _configured_root(root)
     if configured is None or not _is_within(path.expanduser().absolute(), configured):
@@ -391,11 +212,15 @@ def open_managed_output(root: Path, path: Path, mode: str):
         except FileNotFoundError:
             raise
         except OSError as exc:
-            raise RocsCliError(kind="config", message=f"managed output path is unsafe: {name}") from exc
+            raise RocsCliError(
+                kind="config", message=f"managed output path is unsafe: {name}"
+            ) from exc
         file_stat = os.fstat(file_fd)
         if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_nlink != 1:
             os.close(file_fd)
-            raise RocsCliError(kind="config", message=f"managed output is not a private regular file: {name}")
+            raise RocsCliError(
+                kind="config", message=f"managed output is not a private regular file: {name}"
+            )
         with os.fdopen(file_fd, mode, encoding="utf-8") as stream:
             yield stream
             if mode != "r":
@@ -423,7 +248,13 @@ def write_managed_output_text(root: Path, path: Path, text: str) -> None:
         _ensure_marker_at(root, configured, descriptor)
         before = os.fstat(descriptor)
         temporary = f".{name}.rocs-{os.getpid()}-{secrets.token_hex(6)}"
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        flags = (
+            os.O_WRONLY
+            | os.O_CREAT
+            | os.O_EXCL
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
         file_fd = os.open(temporary, flags, 0o644, dir_fd=descriptor)
         try:
             with os.fdopen(file_fd, "w", encoding="utf-8") as stream:
@@ -445,7 +276,11 @@ def unlink_managed_output(root: Path, path: Path) -> None:
         path.unlink(missing_ok=True)
         return
     name = _require_managed_output_file(path, configured)
-    with _external_output_fds(root.expanduser().resolve(), configured, create=True) as (descriptor, _p, _n):
+    with _external_output_fds(root.expanduser().resolve(), configured, create=True) as (
+        descriptor,
+        _p,
+        _n,
+    ):
         _ensure_marker_at(root.expanduser().resolve(), configured, descriptor)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         try:
@@ -455,7 +290,9 @@ def unlink_managed_output(root: Path, path: Path) -> None:
         try:
             opened = os.fstat(file_fd)
             if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
-                raise RocsCliError(kind="config", message=f"managed output is not private regular: {name}")
+                raise RocsCliError(
+                    kind="config", message=f"managed output is not private regular: {name}"
+                )
             _quarantine_unlink(descriptor, name, file_fd, _stat_identity(opened))
         finally:
             os.close(file_fd)
@@ -466,7 +303,11 @@ def list_managed_output_names(root: Path, output: Path) -> list[str]:
     configured = _configured_root(root.expanduser().resolve())
     if configured is None or output.expanduser().absolute() != configured:
         return sorted(path.name for path in output.iterdir()) if output.exists() else []
-    with _external_output_fds(root.expanduser().resolve(), configured, create=True) as (descriptor, _p, _n):
+    with _external_output_fds(root.expanduser().resolve(), configured, create=True) as (
+        descriptor,
+        _p,
+        _n,
+    ):
         _ensure_marker_at(root.expanduser().resolve(), configured, descriptor)
         return _listdir_at(descriptor)
 
@@ -589,57 +430,3 @@ def ensure_managed_output_file(root: Path, path: Path, *, label: str) -> Path:
         )
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
-
-
-def managed_path_blocker(root: Path, path: Path) -> str | None:
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return "path escapes target root"
-
-    current = root
-    try:
-        rel = path.relative_to(root)
-    except ValueError:
-        return "path escapes target root"
-
-    for part in rel.parts[:-1]:
-        current = current / part
-        try:
-            st = os.lstat(current)
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            detail = exc.strerror or exc.__class__.__name__
-            return f"parent path is unreadable: {detail}"
-        if stat.S_ISLNK(st.st_mode):
-            return f"parent path is a symlink: {current.relative_to(root)}"
-        if not stat.S_ISDIR(st.st_mode):
-            return f"parent path is not a directory: {current.relative_to(root)}"
-
-    try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    except OSError as exc:
-        detail = exc.strerror or exc.__class__.__name__
-        return f"path is unreadable: {detail}"
-
-    if stat.S_ISLNK(st.st_mode):
-        return "path is a symlink"
-    if stat.S_ISDIR(st.st_mode):
-        return "path is a directory"
-    if not stat.S_ISREG(st.st_mode):
-        return "path is not a regular file"
-    return None
-
-
-def infer_company_from_parts(path: Path) -> str | None:
-    for company in KNOWN_COMPANIES:
-        if company in path.parts:
-            return company
-    return None
-
-
-def workspace_company_inference_is_ambiguous(path: Path) -> bool:
-    return "ai-society" in path.parts and infer_company_from_parts(path) is None

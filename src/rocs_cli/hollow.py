@@ -24,10 +24,11 @@ from rocs_cli.layers import LayerSpec
 from rocs_cli.model import OntDoc
 from rocs_cli.rules import Finding
 
-
 # sha256 of ontology/src/system4d.yaml in core/tpl-template-repo's tpl-project-repo and
 # tpl-monorepo templates (md5 36347f74decf..., unchanged since b680a8f, 2026-02-22).
-TEMPLATE_SYSTEM4D_SHA256 = frozenset({"921200219fc90639f2b028b0198a453cd4ae88bb23487c29c2ab91dcdd6dfb5b"})
+TEMPLATE_SYSTEM4D_SHA256 = frozenset(
+    {"921200219fc90639f2b028b0198a453cd4ae88bb23487c29c2ab91dcdd6dfb5b"}
+)
 
 # A template placeholder is a whole YAML scalar ("<Repo Name>", "<http|kafka|file>").
 # A token inside prose ("--repo <repo>", "contrib/<upstream>/<repo>") is usage notation.
@@ -54,6 +55,8 @@ def _placeholder_scalars(root: Node) -> list[tuple[int, str]]:
         if isinstance(node, ScalarNode):
             value = str(node.value).strip()
             if _PLACEHOLDER_RE.fullmatch(value) and not _REF_LOCATOR_RE.fullmatch(value):
+                # yaml.compose always records source marks on parsed nodes.
+                assert node.start_mark is not None
                 found.append((node.start_mark.line + 1, value))
         elif isinstance(node, SequenceNode):
             stack.extend(node.value)
@@ -78,7 +81,10 @@ def _yaml_findings(layer: LayerSpec) -> list[Finding]:
             raw = path.read_bytes()
         except OSError:
             continue
-        if path == layer.src_root / "system4d.yaml" and hashlib.sha256(raw).hexdigest() in TEMPLATE_SYSTEM4D_SHA256:
+        if (
+            path == layer.src_root / "system4d.yaml"
+            and hashlib.sha256(raw).hexdigest() in TEMPLATE_SYSTEM4D_SHA256
+        ):
             # One warning covers the template's own placeholders.
             findings.append(
                 Finding(
@@ -104,7 +110,9 @@ def _yaml_findings(layer: LayerSpec) -> list[Finding]:
                 )
             )
             continue
-        tokens = sorted(hit for doc in documents if doc is not None for hit in _placeholder_scalars(doc))
+        tokens = sorted(
+            hit for doc in documents if doc is not None for hit in _placeholder_scalars(doc)
+        )
         if not tokens:
             continue
         listed = ", ".join(f"line {line} {token}" for line, token in tokens[:_MAX_LISTED])
@@ -127,7 +135,7 @@ def _bridge_mappings(src_root: Path) -> int:
         return 0
     try:
         data = yaml.safe_load(path.read_text("utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except OSError, UnicodeDecodeError, yaml.YAMLError:
         return 0
     mappings = data.get("mappings") if isinstance(data, dict) else None
     return len(mappings) if isinstance(mappings, list) else 0

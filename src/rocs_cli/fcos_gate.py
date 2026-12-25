@@ -6,7 +6,6 @@ from typing import Any
 
 from rocs_cli.managed_surface import normalize_shell_lines
 
-
 FCOS_GATE_HOOK_PATH = ".githooks/pre-push"
 FCOS_GATE_HOOK_CANDIDATES: tuple[str, ...] = (FCOS_GATE_HOOK_PATH,)
 FCOS_GATE_HOOK_TEMPLATE_CANDIDATES: tuple[str, ...] = (
@@ -45,7 +44,8 @@ FCOS_HOOKS_README = _norm(
     git config core.hooksPath .githooks
     ```
 
-    The pre-push hook delegates to `scripts/ci/full.sh` so local gates and Pi-driven runs share one policy surface.
+    The pre-push hook delegates to `scripts/ci/full.sh` so local gates and \
+Pi-driven runs share one policy surface.
     """
 )
 
@@ -70,6 +70,7 @@ def default_profile_for_gate_mode(gate_mode: str) -> str:
 
 def render_pre_push_hook(gate_mode: str) -> str:
     default_profile = default_profile_for_gate_mode(gate_mode)
+    default_cmd = "uv run --frozen --project ./tools/rocs-cli python -m rocs_cli"
     return _norm(
         f"""
         #!/usr/bin/env bash
@@ -78,7 +79,7 @@ def render_pre_push_hook(gate_mode: str) -> str:
         repo_root="$(cd -- "$(dirname -- "${{BASH_SOURCE[0]}}")/.." && pwd)"
         cd "$repo_root"
 
-        export ROCS_CMD="${{ROCS_CMD:-uv run --frozen --project ./tools/rocs-cli python -m rocs_cli}}"
+        export ROCS_CMD="${{ROCS_CMD:-{default_cmd}}}"
         export ROCS_CI_PROFILE="${{ROCS_CI_PROFILE:-{default_profile}}}"
         bash scripts/ci/full.sh
         """
@@ -88,12 +89,15 @@ def render_pre_push_hook(gate_mode: str) -> str:
 def hook_contract_evidence(text: str) -> dict[str, Any]:
     lines = normalize_shell_lines(text)
     wrapper_call_present = any(_WRAPPER_CALL_RE.search(line) for line in lines)
-    has_inline_profile = any(_WRAPPER_CALL_RE.search(line) and _PROFILE_ASSIGN_RE.search(line) for line in lines)
+    has_inline_profile = any(
+        _WRAPPER_CALL_RE.search(line) and _PROFILE_ASSIGN_RE.search(line) for line in lines
+    )
     has_export_profile = any(_PROFILE_EXPORT_RE.search(line) for line in lines)
     return {
         "lines": lines,
         "wrapper_call_present": wrapper_call_present,
-        "profile_contract_present": has_inline_profile or (wrapper_call_present and has_export_profile),
+        "profile_contract_present": has_inline_profile
+        or (wrapper_call_present and has_export_profile),
     }
 
 

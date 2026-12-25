@@ -11,7 +11,6 @@ from rocs_cli.fcos_gate import (
     wrapper_workspace_contract_evidence,
 )
 
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -28,7 +27,11 @@ class TestFcosGateHelpers(unittest.TestCase):
         hook = render_pre_push_hook("advisory")
 
         self.assertIn('export ROCS_CI_PROFILE="${ROCS_CI_PROFILE:-local-dev}"', hook)
-        self.assertIn('export ROCS_CMD="${ROCS_CMD:-uv run --frozen --project ./tools/rocs-cli python -m rocs_cli}"', hook)
+        self.assertIn(
+            'export ROCS_CMD="${ROCS_CMD:-uv run --frozen '
+            '--project ./tools/rocs-cli python -m rocs_cli}"',
+            hook,
+        )
         self.assertIn("bash scripts/ci/full.sh", hook)
 
         evidence = hook_contract_evidence(hook)
@@ -51,7 +54,9 @@ class TestFcosGateHelpers(unittest.TestCase):
         self.assertEqual(evidence["lines"], [])
 
     def test_hook_without_profile_assignment_fails_contract(self) -> None:
-        evidence = hook_contract_evidence("#!/usr/bin/env bash\nset -euo pipefail\nbash scripts/ci/full.sh\n")
+        evidence = hook_contract_evidence(
+            "#!/usr/bin/env bash\nset -euo pipefail\nbash scripts/ci/full.sh\n"
+        )
 
         self.assertTrue(evidence["wrapper_call_present"])
         self.assertFalse(evidence["profile_contract_present"])
@@ -68,8 +73,8 @@ class TestFcosGateHelpers(unittest.TestCase):
         wrapper = (
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
-            "# export ROCS_WORKSPACE_ROOT=\"${ROCS_WORKSPACE_ROOT:-$HOME/ai-society}\"\n"
-            "# export ROCS_WORKSPACE_REF_MODE=\"${ROCS_WORKSPACE_REF_MODE:-strict}\"\n"
+            '# export ROCS_WORKSPACE_ROOT="${ROCS_WORKSPACE_ROOT:-$HOME/ai-society}"\n'
+            '# export ROCS_WORKSPACE_REF_MODE="${ROCS_WORKSPACE_REF_MODE:-strict}"\n'
         )
         evidence = wrapper_workspace_contract_evidence(wrapper)
 

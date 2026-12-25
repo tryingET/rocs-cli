@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-
+from dataclasses import dataclass
 
 Severity = str  # "error" | "warn" | "info"
 
@@ -30,8 +29,14 @@ class Finding:
     path: str | None = None
     layer: str | None = None
 
-    def to_dict(self) -> dict:
-        return asdict(self)
+    def to_dict(self) -> dict[str, str | None]:
+        return {
+            "rule_id": self.rule_id,
+            "severity": self.severity,
+            "message": self.message,
+            "path": self.path,
+            "layer": self.layer,
+        }
 
 
 def is_severity(value: str) -> bool:
@@ -43,8 +48,12 @@ register_rule("STRUCT001", default_severity="error", summary="missing managed on
 register_rule("STRUCT010", default_severity="error", summary="missing layer src_root")
 register_rule("STRUCT011", default_severity="error", summary="missing layer system4d.yaml")
 
-register_rule("PLACE001", default_severity="error", summary="manifest placeholder token (non-ref locator)")
-register_rule("PLACE010", default_severity="error", summary="placeholder token found in ontology content")
+register_rule(
+    "PLACE001", default_severity="error", summary="manifest placeholder token (non-ref locator)"
+)
+register_rule(
+    "PLACE010", default_severity="error", summary="placeholder token found in ontology content"
+)
 
 register_rule("REL001", default_severity="error", summary="relation label collision")
 register_rule("REL010", default_severity="error", summary="invalid relation ont.id")
@@ -73,22 +82,44 @@ register_rule("BUD001", default_severity="error", summary="invalid profile budge
 register_rule("BUD010", default_severity="error", summary="profile budget exceeded")
 
 register_rule("LINT001", default_severity="warn", summary="concept missing examples")
-register_rule("LINT002", default_severity="warn", summary="placeholder token in examples/anti_examples")
+register_rule(
+    "LINT002", default_severity="warn", summary="placeholder token in examples/anti_examples"
+)
 register_rule("LINT010", default_severity="warn", summary="concept missing Definition section")
 register_rule("LINT011", default_severity="warn", summary="empty markdown heading")
-register_rule("LINT012", default_severity="warn", summary="placeholder token in body under strict lint mode")
+register_rule(
+    "LINT012", default_severity="warn", summary="placeholder token in body under strict lint mode"
+)
 
 register_rule("LINT101", default_severity="warn", summary="relation missing group")
 register_rule("LINT102", default_severity="warn", summary="relation missing characteristics")
 register_rule("LINT103", default_severity="warn", summary="relation missing Domain/Range guidance")
 register_rule("LINT110", default_severity="warn", summary="relation missing Definition section")
 register_rule("LINT111", default_severity="warn", summary="empty markdown heading")
-register_rule("LINT112", default_severity="warn", summary="placeholder token in body under strict lint mode")
+register_rule(
+    "LINT112", default_severity="warn", summary="placeholder token in body under strict lint mode"
+)
 
-register_rule("HOLLOW001", default_severity="warn", summary="template placeholder in layer YAML (system4d.yaml included)")
-register_rule("HOLLOW002", default_severity="warn", summary="layer YAML does not parse; placeholder scan skipped")
-register_rule("HOLLOW010", default_severity="warn", summary="repo layer contributes no documents or bridge mappings")
-register_rule("HOLLOW020", default_severity="warn", summary="system4d.yaml byte-identical to the project template")
+register_rule(
+    "HOLLOW001",
+    default_severity="warn",
+    summary="template placeholder in layer YAML (system4d.yaml included)",
+)
+register_rule(
+    "HOLLOW002",
+    default_severity="warn",
+    summary="layer YAML does not parse; placeholder scan skipped",
+)
+register_rule(
+    "HOLLOW010",
+    default_severity="warn",
+    summary="repo layer contributes no documents or bridge mappings",
+)
+register_rule(
+    "HOLLOW020",
+    default_severity="warn",
+    summary="system4d.yaml byte-identical to the project template",
+)
 
 register_rule("INV001", default_severity="error", summary="inverse label not found")
 register_rule("INV002", default_severity="error", summary="inverse label ambiguous")

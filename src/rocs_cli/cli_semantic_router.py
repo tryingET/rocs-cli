@@ -13,7 +13,8 @@ from typing import Any
 
 from rocs_cli.discovery import development_tool_identity
 from rocs_cli.errors import RocsCliError
-from rocs_cli.layers import LayerSpec, repo_root as resolve_repo_root, resolve_layers
+from rocs_cli.layers import LayerSpec, resolve_layers
+from rocs_cli.layers import repo_root as resolve_repo_root
 from rocs_cli.semantic_router import route
 from rocs_cli.semantic_router_policy import capture_policy_bundle
 from rocs_cli.semantic_router_protocol import (
@@ -40,16 +41,15 @@ def _emit(value: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-def _stdin_request(argv: list[str]) -> bytes | None:
+def _stdin_request(argv: list[str], *, limit: int = MAX_REQUEST_BYTES) -> bytes | None:
+    """Recover the bounded request for an error receipt only for explicit stdin requests."""
     try:
-        if "--request-json=-" in argv:
-            return sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
-        index = argv.index("--request-json")
-        if argv[index + 1] == "-":
-            return sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
-    except (AttributeError, IndexError, ValueError):
-        pass
-    return None
+        if "--request-json=-" not in argv and argv[argv.index("--request-json") + 1] != "-":
+            return None
+        raw = sys.stdin.buffer.read(limit + 1)
+    except AttributeError, IndexError, ValueError:
+        return None
+    return raw if isinstance(raw, bytes) else None
 
 
 def parse_route_args(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
@@ -64,8 +64,8 @@ def parse_route_args(parser: argparse.ArgumentParser, argv: list[str]) -> argpar
         caller_digest = caller_request_identity(raw)[1] if raw is not None else None
         _emit(error_envelope("invalid_request", caller_digest))
         raise SystemExit(1) from None
-    setattr(args, "parser_unknown", unknown)
-    setattr(args, "route_argv", list(argv))
+    args.parser_unknown = unknown
+    args.route_argv = list(argv)
     return args
 
 
@@ -80,9 +80,25 @@ def _valid_arguments(args: argparse.Namespace) -> bool:
         route_index = argv.index("route")
     except ValueError:
         return False
-    prefix, suffix = argv[:route_index], argv[route_index + 1:]
-    exact = ("--repo", "--policy-owner-repo-id", "--policy-owner-repo-root", "--routing-policy-root", "--routing-policy", "--routing-provenance", "--request-json", "--tool-kind", "--tool-manifest-digest", "--json", "--no-index-cache", "--no-env-file")
-    counts = {name: sum(token == name or token.startswith(name + "=") for token in suffix) for name in exact}
+    prefix, suffix = argv[:route_index], argv[route_index + 1 :]
+    exact = (
+        "--repo",
+        "--policy-owner-repo-id",
+        "--policy-owner-repo-root",
+        "--routing-policy-root",
+        "--routing-policy",
+        "--routing-provenance",
+        "--request-json",
+        "--tool-kind",
+        "--tool-manifest-digest",
+        "--json",
+        "--no-index-cache",
+        "--no-env-file",
+    )
+    counts = {
+        name: sum(token == name or token.startswith(name + "=") for token in suffix)
+        for name in exact
+    }
     required_strings = (
         args.repo,
         args.policy_owner_repo_id,
@@ -97,8 +113,8 @@ def _valid_arguments(args: argparse.Namespace) -> bool:
         and all(count == 1 for count in counts.values())
         and not getattr(args, "index_cache_debug", False)
         and all(type(value) is str and bool(value) for value in required_strings)
-        and args.request_json == "-"
-        and args.tool_kind == "development_runtime"
+        and bool(args.request_json == "-")
+        and bool(args.tool_kind == "development_runtime")
         and type(args.tool_manifest_digest) is str
         and _DIGEST_RE.fullmatch(args.tool_manifest_digest) is not None
         and args.json is True
@@ -148,6 +164,7 @@ def cmd_route(args: argparse.Namespace) -> int:
             limits=request["discovery_limits"],
         )
         isolated_roots = tuple(Path(layer.src_root).parent for layer in layers)
+        execution = None
         with capture_policy_bundle(
             routing_policy_root=args.routing_policy_root,
             policy_path=args.routing_policy,
@@ -164,6 +181,8 @@ def cmd_route(args: argparse.Namespace) -> int:
                 bundle.provenance,
                 tool_identity=development_tool_identity(manifest_digest=args.tool_manifest_digest),
             )
+        if execution is None:
+            raise RouteProtocolError("internal")
         _emit(execution.result)
         return 0
     except RouteProtocolError as error:

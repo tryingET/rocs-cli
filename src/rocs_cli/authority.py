@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -39,7 +40,7 @@ def _receipt_lock(f):
     locked = False
     try:
         if os.name == "nt":
-            import msvcrt  # noqa: PLC0415
+            import msvcrt
 
             win_lock = getattr(cast(Any, msvcrt), "locking", None)
             lock_flag = getattr(cast(Any, msvcrt), "LK_LOCK", None)
@@ -47,7 +48,7 @@ def _receipt_lock(f):
                 win_lock(f.fileno(), lock_flag, 1)
                 locked = True
         else:
-            import fcntl  # noqa: PLC0415
+            import fcntl
 
             fcntl.flock(f.fileno(), fcntl.LOCK_EX)
             locked = True
@@ -60,14 +61,14 @@ def _receipt_lock(f):
             try:
                 f.seek(0)
                 if os.name == "nt":
-                    import msvcrt  # noqa: PLC0415
+                    import msvcrt
 
                     win_lock = getattr(cast(Any, msvcrt), "locking", None)
                     unlock_flag = getattr(cast(Any, msvcrt), "LK_UNLCK", None)
                     if callable(win_lock) and unlock_flag is not None:
                         win_lock(f.fileno(), unlock_flag, 1)
                 else:
-                    import fcntl  # noqa: PLC0415
+                    import fcntl
 
                     fcntl.flock(f.fileno(), fcntl.LOCK_UN)
             except Exception:
@@ -115,7 +116,7 @@ def _locator_kind(layer_spec: LayerSpec) -> str:
     return parsed[0]
 
 
-def _error_payload(error: RocsCliError | None) -> dict | None:
+def _error_payload(error: RocsCliError | None) -> dict[str, object] | None:
     if error is None:
         return None
     payload: dict[str, object] = {"kind": error.kind, "message": error.message}
@@ -153,12 +154,12 @@ def authority_receipt_payload(
     resolve_refs_requested: bool,
     workspace_ref_mode: str,
     layers: list[LayerSpec],
-    result: dict | None = None,
+    result: Mapping[str, object] | None = None,
     error: RocsCliError | None = None,
-    source_contract_conformance: dict | None = None,
-) -> dict:
+    source_contract_conformance: dict[str, object] | None = None,
+) -> dict[str, object]:
     ci_profile = _ci_profile()
-    layer_sources: list[dict[str, str]] = []
+    layer_sources: list[dict[str, object]] = []
     locator_kinds: set[str] = set()
     ref_layers_present = False
     ref_layer_count = 0
@@ -172,7 +173,7 @@ def authority_receipt_payload(
             if layer_spec.source == "workspace" and workspace_ref_mode == "loose":
                 loose_workspace_ref_layers_used += 1
         locator_kinds.add(locator_kind)
-        entry = {
+        entry: dict[str, object] = {
             "name": layer_spec.name,
             "kind": layer_spec.kind,
             "locator_kind": locator_kind,
@@ -225,7 +226,7 @@ def authority_receipt_payload(
     return payload
 
 
-def write_authority_receipt(repo_root: Path, payload: dict) -> dict[str, Path]:
+def write_authority_receipt(repo_root: Path, payload: dict[str, object]) -> dict[str, Path]:
     command = str(payload.get("command") or "").strip().lower()
     if not command:
         raise RocsCliError(kind="usage", message="authority receipt payload missing command")
@@ -242,47 +243,56 @@ def write_authority_receipt(repo_root: Path, payload: dict) -> dict[str, Path]:
         authority_receipt_path(repo_root),
         label="authority receipt aggregate artifact",
     )
-    lock_path = ensure_managed_output_file(repo_root, dist / ".authority-receipt.lock", label="authority receipt lock")
+    lock_path = ensure_managed_output_file(
+        repo_root, dist / ".authority-receipt.lock", label="authority receipt lock"
+    )
 
-    with open_managed_output(repo_root, lock_path, "a+") as lock_file:
-        with _receipt_lock(lock_file):
-            write_managed_output_text(
-                repo_root, command_out, json.dumps(payload, indent=2, sort_keys=True) + "\n"
-            )
-            aggregate_across_commands = (os.environ.get("ROCS_AUTHORITY_AGGREGATE") or "").strip() == "1"
-            existing_commands: dict[str, object] = {}
-            existing_files: dict[str, str] = {}
-            if aggregate_across_commands:
-                try:
-                    existing_text = read_managed_output_text(repo_root, aggregate_out)
-                    existing = json.loads(existing_text) if existing_text is not None else None
-                except (UnicodeError, json.JSONDecodeError):
-                    existing = None
-                if isinstance(existing, dict) and existing.get("schema_version") == 3:
-                    cmds = existing.get("commands")
-                    if isinstance(cmds, dict):
-                        existing_commands = {str(k): v for k, v in cmds.items()}
-                    files = existing.get("command_files")
-                    if isinstance(files, dict):
-                        existing_files = {str(k): str(v) for k, v in files.items()}
-            else:
-                for name in list_managed_output_names(repo_root, dist):
-                    if name.startswith("authority-receipt.") and name.endswith(".json") and name != command_out.name:
-                        unlink_managed_output(repo_root, dist / name)
+    with open_managed_output(repo_root, lock_path, "a+") as lock_file, _receipt_lock(lock_file):
+        write_managed_output_text(
+            repo_root, command_out, json.dumps(payload, indent=2, sort_keys=True) + "\n"
+        )
+        aggregate_across_commands = (
+            os.environ.get("ROCS_AUTHORITY_AGGREGATE") or ""
+        ).strip() == "1"
+        existing_commands: dict[str, object] = {}
+        existing_files: dict[str, str] = {}
+        if aggregate_across_commands:
+            try:
+                existing_text = read_managed_output_text(repo_root, aggregate_out)
+                existing = json.loads(existing_text) if existing_text is not None else None
+            except UnicodeError, json.JSONDecodeError:
+                existing = None
+            if isinstance(existing, dict) and existing.get("schema_version") == 3:
+                cmds = existing.get("commands")
+                if isinstance(cmds, dict):
+                    existing_commands = {str(k): v for k, v in cmds.items()}
+                files = existing.get("command_files")
+                if isinstance(files, dict):
+                    existing_files = {str(k): str(v) for k, v in files.items()}
+        else:
+            for name in list_managed_output_names(repo_root, dist):
+                if (
+                    name.startswith("authority-receipt.")
+                    and name.endswith(".json")
+                    and name != command_out.name
+                ):
+                    unlink_managed_output(repo_root, dist / name)
 
-            existing_commands[command] = payload
-            existing_files[command] = command_out.name
-            aggregate_payload = {
-                "schema_version": 3,
-                "version": __version__,
-                "repo": str(repo_root),
-                "last_command": command,
-                "command_files": {k: existing_files[k] for k in sorted(existing_files)},
-                "commands": {k: existing_commands[k] for k in sorted(existing_commands)},
-            }
-            if (os.environ.get("ROCS_OUTPUT_ROOT") or "").strip():
-                aggregate_payload["output_root"] = dist.relative_to(repo_root).as_posix()
-            write_managed_output_text(
-                repo_root, aggregate_out, json.dumps(aggregate_payload, indent=2, sort_keys=True) + "\n"
-            )
+        existing_commands[command] = payload
+        existing_files[command] = command_out.name
+        aggregate_payload = {
+            "schema_version": 3,
+            "version": __version__,
+            "repo": str(repo_root),
+            "last_command": command,
+            "command_files": {k: existing_files[k] for k in sorted(existing_files)},
+            "commands": {k: existing_commands[k] for k in sorted(existing_commands)},
+        }
+        if (os.environ.get("ROCS_OUTPUT_ROOT") or "").strip():
+            aggregate_payload["output_root"] = dist.relative_to(repo_root).as_posix()
+        write_managed_output_text(
+            repo_root,
+            aggregate_out,
+            json.dumps(aggregate_payload, indent=2, sort_keys=True) + "\n",
+        )
     return {"aggregate": aggregate_out, "command": command_out}

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-
 RULESET_NAMES = ("dev", "strict")
 DEFAULT_RULESET = "dev"
 
@@ -19,7 +18,7 @@ def behavior_for_ruleset(name: str) -> RulesetBehavior:
     return RulesetBehavior(strict_placeholders=False, fail_on_warn=False)
 
 
-def ruleset_from_profile(profile_def: dict | None) -> str | None:
+def ruleset_from_profile(profile_def: dict[str, object] | None) -> str | None:
     if not isinstance(profile_def, dict):
         return None
     value = profile_def.get("ruleset")
@@ -28,7 +27,7 @@ def ruleset_from_profile(profile_def: dict | None) -> str | None:
     return None
 
 
-def effective_ruleset(*, cli_ruleset: str | None, profile_def: dict | None) -> str:
+def effective_ruleset(*, cli_ruleset: str | None, profile_def: dict[str, object] | None) -> str:
     if isinstance(cli_ruleset, str) and cli_ruleset in RULESET_NAMES:
         return cli_ruleset
     from_profile = ruleset_from_profile(profile_def)

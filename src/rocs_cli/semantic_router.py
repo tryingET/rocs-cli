@@ -1,10 +1,12 @@
 """Bounded deterministic interpreter for development-only semantic-router-v0."""
+
 from __future__ import annotations
 
+import platform
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
-import sys, unicodedata
-from typing import Any, Mapping
+from typing import Any
 
 from rocs_cli.discovery import DiscoveryError, discover
 from rocs_cli.semantic_invariants import validate_invariants as validate_discovery_invariants
@@ -12,6 +14,8 @@ from rocs_cli.semantic_protocol import (
     ProtocolError,
     document_digest,
     jcs_bytes,
+)
+from rocs_cli.semantic_protocol import (
     validate_definition as validate_discovery_definition,
 )
 from rocs_cli.semantic_router_invariants import (
@@ -26,6 +30,7 @@ from rocs_cli.semantic_router_protocol import (
     shape_usage,
 )
 from rocs_cli.semantic_snapshot import CapturedCorpus, SnapshotError
+from rocs_cli.unicode15 import UNICODE_VERSION
 
 ROUTE_ALGORITHM = {
     "id": "rocs-symbolic-router-v0",
@@ -75,24 +80,53 @@ def _corpus_kinds(corpus: CapturedCorpus) -> dict[str, str]:
     return kinds
 
 
-def _validate_corpus(corpus: CapturedCorpus, limits: Mapping[str, int]) -> tuple[dict[str, Any], dict[str, str]]:
+def _validate_corpus(
+    corpus: CapturedCorpus, limits: Mapping[str, int]
+) -> tuple[dict[str, Any], dict[str, str]]:
     try:
         snapshot = corpus.snapshot
     except (SnapshotError, ProtocolError, AttributeError, KeyError, TypeError, ValueError) as exc:
         raise RouteProtocolError("invalid_ontology") from exc
     try:
-        if validate_discovery_definition(snapshot, "corpusSnapshot") or validate_discovery_invariants(snapshot, "corpusSnapshot"):
+        if validate_discovery_definition(
+            snapshot, "corpusSnapshot"
+        ) or validate_discovery_invariants(snapshot, "corpusSnapshot"):
             raise RouteProtocolError("invalid_ontology")
     except RouteProtocolError:
         raise
     except ProtocolError as exc:
         raise RouteProtocolError("incompatible") from exc
     entries = snapshot["entries"]
-    if len(entries) > limits["corpus_files"] or sum(item["raw_byte_length"] for item in entries) > limits["corpus_bytes"] or any(item["raw_byte_length"] > limits["file_bytes"] for item in entries):
+    if (
+        len(entries) > limits["corpus_files"]
+        or sum(item["raw_byte_length"] for item in entries) > limits["corpus_bytes"]
+        or any(item["raw_byte_length"] > limits["file_bytes"] for item in entries)
+    ):
         raise RouteProtocolError("resource_exhausted")
-    expected = sorted((item["logical_path"], item["layer"], item["layer_order"], item["kind"], item["raw_byte_length"], item["document_digest"]) for item in entries if item["kind"] in ("concept", "relation"))
+    expected = sorted(
+        (
+            item["logical_path"],
+            item["layer"],
+            item["layer_order"],
+            item["kind"],
+            item["raw_byte_length"],
+            item["document_digest"],
+        )
+        for item in entries
+        if item["kind"] in ("concept", "relation")
+    )
     try:
-        actual = sorted((item.logical_path, item.layer, item.layer_order, item.kind, len(item.raw), document_digest(item.raw)) for item in corpus.documents)
+        actual = sorted(
+            (
+                item.logical_path,
+                item.layer,
+                item.layer_order,
+                item.kind,
+                len(item.raw),
+                document_digest(item.raw),
+            )
+            for item in corpus.documents
+        )
     except (AttributeError, TypeError) as exc:
         raise RouteProtocolError("invalid_ontology") from exc
     if actual != expected:
@@ -145,7 +179,9 @@ def _validate_inputs(
     limits = request["route_limits"]
     resource_failures = _resource_shape_failures(policy, provenance, limits)
     try:
-        preliminary = validate_invariants(policy, "routingPolicy", provenance=provenance, route_limits=limits)
+        preliminary = validate_invariants(
+            policy, "routingPolicy", provenance=provenance, route_limits=limits
+        )
     except RouteProtocolError:
         raise
     except (ProtocolError, KeyError, TypeError, ValueError, RecursionError) as exc:
@@ -153,7 +189,7 @@ def _validate_inputs(
     resource_failures.extend(item for item in preliminary if item in _POLICY_RESOURCE_FAILURES)
     if resource_failures:
         raise RouteProtocolError("resource_exhausted")
-    _snapshot, corpus_kinds = _validate_corpus(corpus, request["discovery_limits"]) 
+    _snapshot, corpus_kinds = _validate_corpus(corpus, request["discovery_limits"])
     try:
         policy_failures = validate_invariants(
             policy,
@@ -162,9 +198,7 @@ def _validate_inputs(
             route_limits=limits,
             corpus_kinds=corpus_kinds,
         )
-        provenance_failures = validate_invariants(
-            provenance, "provenanceManifest", policy=policy
-        )
+        provenance_failures = validate_invariants(provenance, "provenanceManifest", policy=policy)
         binding_failures = validate_invariants(
             request, "routeRequest", policy=policy, provenance=provenance
         )
@@ -201,11 +235,12 @@ def _interpret(
     *,
     tool_identity: dict[str, Any],
 ) -> RouteExecution:
-    if sys.version_info[:2] != (3, 12) or unicodedata.unidata_version != "15.0.0":
-        raise RouteProtocolError("incompatible")
     if type(tool_identity) is not dict or tool_identity.get("kind") != "development_runtime":
         raise RouteProtocolError("unsupported_identity")
-    if not str(tool_identity.get("python_version", "")).startswith("3.12.") or tool_identity.get("unicode_data") != "15.0.0":
+    if (
+        tool_identity.get("python_version") != platform.python_version()
+        or tool_identity.get("unicode_data") != UNICODE_VERSION
+    ):
         raise RouteProtocolError("incompatible")
     try:
         tool_failures = validate_discovery_definition(tool_identity, "toolIdentity")
@@ -240,9 +275,7 @@ def _interpret(
             "effective_execution_digest"
         ],
     }
-    effective["effective_execution_digest"] = object_digest(
-        "effective_execution", effective
-    )
+    effective["effective_execution_digest"] = object_digest("effective_execution", effective)
     result: dict[str, Any] = {
         "schema": "semantic-route-result.v0",
         "caller_request_digest": caller_digest,
@@ -282,8 +315,7 @@ def _interpret(
     )
     if failures:
         if any(
-            failure.endswith(" limit")
-            or failure == "policy resource accounting"
+            failure.endswith(" limit") or failure == "policy resource accounting"
             for failure in failures
         ):
             raise RouteProtocolError("resource_exhausted")
@@ -301,9 +333,7 @@ def route(
 ) -> RouteExecution:
     """Execute one bounded symbolic route over one unchanged discovery result."""
     try:
-        return _interpret(
-            corpus, request, policy, provenance, tool_identity=tool_identity
-        )
+        return _interpret(corpus, request, policy, provenance, tool_identity=tool_identity)
     except RouteProtocolError as error:
         kind = error.kind
     except DiscoveryError as error:
@@ -311,8 +341,7 @@ def route(
     except SnapshotError as error:
         kind = (
             error.kind
-            if error.kind
-            in ("invalid_ontology", "snapshot_changed", "resource_exhausted")
+            if error.kind in ("invalid_ontology", "snapshot_changed", "resource_exhausted")
             else "internal"
         )
     except Exception:

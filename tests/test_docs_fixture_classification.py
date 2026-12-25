@@ -7,7 +7,6 @@ from pathlib import Path
 
 from scripts.decision98_b0_support import tree_digest
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "tests/fixtures/decision98-b0/corpus"
 
@@ -29,8 +28,12 @@ class DocsFixtureClassificationTests(unittest.TestCase):
                 self.assertIn("Immutable Decision 98 B0", entry["reason"])
 
     def test_corpus_and_preregistered_sources_still_match_recorded_evidence(self) -> None:
-        lock = json.loads((ROOT / "tests/fixtures/decision98-b0/preregistration-lock.json").read_text("utf-8"))
-        report = json.loads((ROOT / "docs/project/decision98-b0-semantic-relevance-report.json").read_text("utf-8"))
+        lock = json.loads(
+            (ROOT / "tests/fixtures/decision98-b0/preregistration-lock.json").read_text("utf-8")
+        )
+        report = json.loads(
+            (ROOT / "docs/project/decision98-b0-semantic-relevance-report.json").read_text("utf-8")
+        )
         digest = tree_digest(CORPUS)
         self.assertEqual(digest, "021278da7cb1fe4ecb86857ae2510c934fe53172c952a7b1c05885c4f6d88d40")
         self.assertEqual(digest, lock["source"]["corpus"]["tree_sha256"])
@@ -39,7 +42,8 @@ class DocsFixtureClassificationTests(unittest.TestCase):
             if "sha256" in source:
                 with self.subTest(path=source["path"]):
                     self.assertEqual(
-                        hashlib.sha256((ROOT / source["path"]).read_bytes()).hexdigest(), source["sha256"]
+                        hashlib.sha256((ROOT / source["path"]).read_bytes()).hexdigest(),
+                        source["sha256"],
                     )
 
 

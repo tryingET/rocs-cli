@@ -1,8 +1,10 @@
 """CLI adapters for semantic discovery and snapshot-bound exact-ID packs."""
+
 from __future__ import annotations
 
 import argparse
 import json
+import platform
 import re
 import sys
 from pathlib import Path
@@ -17,20 +19,28 @@ from rocs_cli.discovery import (
     validate_request,
 )
 from rocs_cli.errors import RocsCliError
-from rocs_cli.layers import repo_root as resolve_repo_root, resolve_layers
+from rocs_cli.layers import LayerSpec, resolve_layers
+from rocs_cli.layers import repo_root as resolve_repo_root
 from rocs_cli.semantic_protocol import (
     caller_request_identity,
     object_digest,
     validate_invariants,
     validate_protocol,
 )
-from rocs_cli.semantic_snapshot import CapturedCorpus, DiscoveryDocument, SnapshotError, capture_corpus
+from rocs_cli.semantic_snapshot import (
+    CapturedCorpus,
+    DiscoveryDocument,
+    SnapshotError,
+    capture_corpus,
+)
+from rocs_cli.unicode15 import UNICODE_VERSION
 
 _MAX_REQUEST_ENVELOPE_BYTES = 262_144
 
 
 def _console():
     from rocs_cli.cli import console
+
     return console
 
 
@@ -61,7 +71,7 @@ def _read_request(args: argparse.Namespace) -> tuple[dict[str, Any] | None, str 
     return caller_request_identity(raw)
 
 
-def _layers(args: argparse.Namespace, *, profile: str) -> tuple[list, dict]:
+def _layers(args: argparse.Namespace, *, profile: str) -> tuple[list[LayerSpec], dict[str, Any]]:
     repo = resolve_repo_root(args.repo)
     return resolve_layers(
         repo,
@@ -76,8 +86,8 @@ def _tool_identity(args: argparse.Namespace) -> dict[str, Any]:
     identity: dict[str, Any] = {
         "kind": args.tool_kind,
         "manifest_digest": args.tool_manifest_digest,
-        "python_version": __import__("platform").python_version(),
-        "unicode_data": __import__("unicodedata").unidata_version,
+        "python_version": platform.python_version(),
+        "unicode_data": UNICODE_VERSION,
     }
     identity["digest"] = object_digest("tool_identity", identity)
     return identity
@@ -113,7 +123,9 @@ def cmd_discover(args: argparse.Namespace) -> int:
         ):
             raise _safe_error("invalid_request", caller_digest)
         layers, _meta = _layers(args, profile=str(request["profile"]))
-        corpus = capture_corpus(layers, profile=str(request["profile"]), limits=request.get("limits", DEFAULT_LIMITS))
+        corpus = capture_corpus(
+            layers, profile=str(request["profile"]), limits=request.get("limits", DEFAULT_LIMITS)
+        )
         execution = discover(corpus, request, tool_identity=_tool_identity(args))
         _emit(execution.result)
         return 0
@@ -141,8 +153,12 @@ def _pack_documents(
     max_docs: int,
     max_bytes: int,
 ) -> list[DiscoveryDocument]:
-    concepts = {document.ont_id: document for document in corpus.documents if document.kind == "concept"}
-    relations = {document.ont_id: document for document in corpus.documents if document.kind == "relation"}
+    concepts = {
+        document.ont_id: document for document in corpus.documents if document.kind == "concept"
+    }
+    relations = {
+        document.ont_id: document for document in corpus.documents if document.kind == "relation"
+    }
     root = concepts.get(root_id) or relations.get(root_id)
     if root is None:
         raise _safe_error("invalid_ontology")
@@ -153,7 +169,7 @@ def _pack_documents(
     while frontier:
         current_id, depth = frontier.pop(0)
         current = concepts[current_id]
-        edges = list(zip(current.relations[0::2], current.relations[1::2]))
+        edges = list(zip(current.relations[0::2], current.relations[1::2], strict=False))
         for relation_type, target in edges:
             if rel_types is None or relation_type in rel_types:
                 relation_labels.add(relation_type)
@@ -185,11 +201,18 @@ def _pack_documents(
 def cmd_pack_dispatch(args: argparse.Namespace) -> int:
     bound = bool(args.expected_snapshot_digest or args.expected_document_digest)
     if bound:
-        if not args.expected_snapshot_digest or not args.expected_document_digest or not args.json or not args.no_env_file or not args.no_index_cache:
+        if (
+            not args.expected_snapshot_digest
+            or not args.expected_document_digest
+            or not args.json
+            or not args.no_env_file
+            or not args.no_index_cache
+        ):
             _emit(error_envelope(_safe_error("invalid_request")))
             return 1
         return cmd_bound_pack(args)
     from rocs_cli.cli_ontology_utility import cmd_pack
+
     return cmd_pack(args)
 
 
@@ -199,7 +222,10 @@ def cmd_bound_pack(args: argparse.Namespace) -> int:
         digest_pattern = re.compile(r"^sha256:[0-9a-f]{64}$")
         if not profile or re.fullmatch(r"[A-Za-z0-9_-]+", profile) is None:
             raise _safe_error("invalid_request")
-        if digest_pattern.fullmatch(args.expected_snapshot_digest) is None or digest_pattern.fullmatch(args.expected_document_digest) is None:
+        if (
+            digest_pattern.fullmatch(args.expected_snapshot_digest) is None
+            or digest_pattern.fullmatch(args.expected_document_digest) is None
+        ):
             raise _safe_error("invalid_request")
         if args.depth is not None and not 0 <= args.depth <= 4_294_967_295:
             raise _safe_error("invalid_request")
@@ -211,13 +237,21 @@ def cmd_bound_pack(args: argparse.Namespace) -> int:
         corpus = capture_corpus(layers, profile=profile, limits=dict(DEFAULT_LIMITS))
         if corpus.corpus_snapshot_digest != args.expected_snapshot_digest:
             raise _safe_error("snapshot_changed")
-        root = next((document for document in corpus.documents if document.ont_id == args.ont_id), None)
+        root = next(
+            (document for document in corpus.documents if document.ont_id == args.ont_id), None
+        )
         if root is None:
             raise _safe_error("invalid_ontology")
         if root.document_digest != args.expected_document_digest:
             raise _safe_error("snapshot_changed")
-        rel_types = {value.strip() for value in args.rel_types.split(",") if value.strip()} if args.rel_types else None
-        if rel_types is not None and any(re.fullmatch(r"[A-Za-z0-9_-]+", value) is None for value in rel_types):
+        rel_types = (
+            {value.strip() for value in args.rel_types.split(",") if value.strip()}
+            if args.rel_types
+            else None
+        )
+        if rel_types is not None and any(
+            re.fullmatch(r"[A-Za-z0-9_-]+", value) is None for value in rel_types
+        ):
             raise _safe_error("invalid_request")
         max_docs = args.max_docs if args.max_docs is not None else 4_294_967_295
         max_bytes = args.max_bytes if args.max_bytes is not None else 4_294_967_295
@@ -242,13 +276,16 @@ def cmd_bound_pack(args: argparse.Namespace) -> int:
                 "max_docs": max_docs,
                 "max_bytes": max_bytes,
             },
-            "documents": [{
-                "ont_id": document.ont_id,
-                "kind": document.kind,
-                "logical_path": document.logical_path,
-                "document_digest": document.document_digest,
-                "text": document.raw.decode("utf-8"),
-            } for document in documents],
+            "documents": [
+                {
+                    "ont_id": document.ont_id,
+                    "kind": document.kind,
+                    "logical_path": document.logical_path,
+                    "document_digest": document.document_digest,
+                    "text": document.raw.decode("utf-8"),
+                }
+                for document in documents
+            ],
         }
         payload["pack_digest"] = object_digest("pack", payload)
         if validate_protocol(payload) or validate_invariants(payload):

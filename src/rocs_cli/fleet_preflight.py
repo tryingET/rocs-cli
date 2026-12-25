@@ -107,7 +107,9 @@ def probe_regular_file(
         try:
             text = read_utf8_text(path, label=label)
         except FleetPreflightError as exc:
-            return FileProbe(relpath=str(path), path=path, present=True, valid=False, blocker=str(exc))
+            return FileProbe(
+                relpath=str(path), path=path, present=True, valid=False, blocker=str(exc)
+            )
 
     return FileProbe(relpath=str(path), path=path, present=True, valid=True, text=text)
 
@@ -167,7 +169,9 @@ def probe_managed_candidates(
 def remove_stale_artifact(path: Path, *, root: Path | None = None) -> None:
     if root is not None:
         resolved_root = root.expanduser().resolve(strict=True)
-        probe_path = path / ".delete-containment-probe" if path.is_dir() and not path.is_symlink() else path
+        probe_path = (
+            path / ".delete-containment-probe" if path.is_dir() and not path.is_symlink() else path
+        )
         blocker = managed_path_blocker(resolved_root, probe_path)
         if blocker is not None:
             raise FleetPreflightError(f"refusing to clear stale artifact: {path} ({blocker})")
@@ -194,4 +198,6 @@ def validate_bootstrap_script(mode: str, bootstrap_script: Path) -> None:
     if not probe.present:
         raise FleetPreflightError(f"bootstrap script not found: {bootstrap_script}")
     if not probe.valid:
-        raise FleetPreflightError(f"bootstrap script is not runnable: {probe.path} ({probe.blocker})")
+        raise FleetPreflightError(
+            f"bootstrap script is not runnable: {probe.path} ({probe.blocker})"
+        )

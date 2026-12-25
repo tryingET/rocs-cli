@@ -1,13 +1,19 @@
 """Golden-corpus conformance helpers for Semantic Release Protocol v0."""
+
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
-from typing import Any, Mapping
+from typing import Any
 
 from rocs_cli.semantic_release_models import DIGEST_SPECS
 from rocs_cli.semantic_release_protocol import (
-    SemanticReleaseProtocolError, domain_digest, jcs_bytes, validate_object,
+    SemanticReleaseProtocolError,
+    domain_digest,
+    jcs_bytes,
+    validate_object,
 )
+
 
 def _pointer_value(value: Any, pointer: str) -> Any:
     if not pointer.startswith("/"):
@@ -30,10 +36,15 @@ def verify_golden_corpus(golden: Mapping[str, Any]) -> tuple[str, ...]:
     records = golden.get("records")
     raw_preimages = golden.get("raw_preimages")
     chain_assertions = golden.get("chain_assertions")
-    if type(records) is not list or type(raw_preimages) is not list or type(chain_assertions) is not list:
+    if (
+        type(records) is not list
+        or type(raw_preimages) is not list
+        or type(chain_assertions) is not list
+    ):
         return ("golden corpus shape",)
     records_by_name = {
-        record.get("name"): record for record in records
+        record.get("name"): record
+        for record in records
         if type(record) is dict and type(record.get("name")) is str
     }
     if len(records_by_name) != len(records):
@@ -47,7 +58,10 @@ def verify_golden_corpus(golden: Mapping[str, Any]) -> tuple[str, ...]:
             validated = validate_object(instance)
             suffix, expected_field = DIGEST_SPECS[instance["schema"]]
             expected_domain = f"semantic-release.{suffix}.v0"
-            if record.get("domain") != expected_domain or record.get("omitted_field") != expected_field:
+            if (
+                record.get("domain") != expected_domain
+                or record.get("omitted_field") != expected_field
+            ):
                 raise SemanticReleaseProtocolError("record domain or omitted field")
             preimage = deepcopy(instance)
             if expected_field is not None:
@@ -70,11 +84,22 @@ def verify_golden_corpus(golden: Mapping[str, Any]) -> tuple[str, ...]:
             failures.append(f"{name}:{exc}")
     for index, assertion in enumerate(chain_assertions):
         try:
-            if type(assertion) is not dict or set(assertion) != {"record", "instance_path", "equals_record"}:
+            if type(assertion) is not dict or set(assertion) != {
+                "record",
+                "instance_path",
+                "equals_record",
+            }:
                 raise SemanticReleaseProtocolError("chain assertion shape")
-            subject = records_by_name[assertion["record"]]["instance"]
-            expected = records_by_name[assertion["equals_record"]]["digest"]
-            if _pointer_value(subject, assertion["instance_path"]) != expected:
+            if not all(type(item) is str for item in assertion.values()):
+                raise SemanticReleaseProtocolError("chain assertion field type")
+            record_name, equals_name, pointer = (
+                assertion.get(k) for k in ("record", "equals_record", "instance_path")
+            )
+            if not isinstance(pointer, str):
+                raise SemanticReleaseProtocolError("chain assertion pointer")
+            subject = records_by_name[record_name]["instance"]
+            expected = records_by_name[equals_name]["digest"]
+            if _pointer_value(subject, pointer) != expected:
                 raise SemanticReleaseProtocolError("chain assertion mismatch")
         except (KeyError, SemanticReleaseProtocolError) as exc:
             failures.append(f"chain[{index}]:{exc}")

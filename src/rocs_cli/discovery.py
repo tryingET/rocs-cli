@@ -1,9 +1,9 @@
 """Pure deterministic `rocs-lexical-v0` discovery over an immutable corpus."""
+
 from __future__ import annotations
 
 import platform
 import sys
-import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +19,7 @@ from rocs_cli.semantic_protocol import (
     verify_object_digest,
 )
 from rocs_cli.semantic_snapshot import CapturedCorpus, DiscoveryDocument
+from rocs_cli.unicode15 import UNICODE_VERSION
 
 DEFAULT_LIMITS = {
     "query_bytes": 16_384,
@@ -51,7 +52,9 @@ _ERROR_MESSAGES = {
 
 
 class DiscoveryError(ValueError):
-    def __init__(self, kind: str, message: str | None = None, *, caller_request_digest: str | None = None):
+    def __init__(
+        self, kind: str, message: str | None = None, *, caller_request_digest: str | None = None
+    ):
         if kind not in _ERROR_MESSAGES:
             kind = "internal"
         safe = message if message in _ERROR_MESSAGES.values() else _ERROR_MESSAGES[kind]
@@ -101,26 +104,28 @@ def development_tool_identity(*, manifest_digest: str) -> dict[str, Any]:
         "kind": "development_runtime",
         "manifest_digest": manifest_digest,
         "python_version": platform.python_version(),
-        "unicode_data": unicodedata.unidata_version,
+        "unicode_data": UNICODE_VERSION,
     }
     identity["digest"] = object_digest("tool_identity", identity)
     return identity
 
 
 def _runtime_check() -> None:
-    if not sys.platform.startswith("linux"):
-        raise DiscoveryError("incompatible")
-    version = platform.python_version()
-    if not version.startswith("3.12.") or unicodedata.unidata_version != "15.0.0":
+    if sys.version_info < (3, 14) or not sys.platform.startswith("linux"):
         raise DiscoveryError("incompatible")
 
 
 def _validate_tool_identity(identity: dict[str, Any], caller_digest: str) -> None:
-    if validate_definition(identity, "toolIdentity") or not verify_object_digest("tool_identity", identity):
+    if validate_definition(identity, "toolIdentity") or not verify_object_digest(
+        "tool_identity", identity
+    ):
         raise DiscoveryError("incompatible", caller_request_digest=caller_digest)
     if identity["kind"] != "development_runtime":
         raise DiscoveryError("unsupported_identity", caller_request_digest=caller_digest)
-    if identity["python_version"] != platform.python_version() or identity["unicode_data"] != unicodedata.unidata_version:
+    if (
+        identity["python_version"] != platform.python_version()
+        or identity["unicode_data"] != UNICODE_VERSION
+    ):
         raise DiscoveryError("incompatible", caller_request_digest=caller_digest)
 
 
@@ -156,12 +161,20 @@ def _normalized_values(document: DiscoveryDocument) -> dict[str, tuple[str, ...]
         "example": document.examples,
         "anti_example": document.anti_examples,
     }
-    return {family: tuple(normalize_lexical(value) for value in family_values) for family, family_values in values.items()}
+    return {
+        family: tuple(normalize_lexical(value) for value in family_values)
+        for family, family_values in values.items()
+    }
 
 
-def _score_document(document: DiscoveryDocument, query: str, query_tokens: list[str]) -> dict[str, Any] | None:
+def _score_document(
+    document: DiscoveryDocument, query: str, query_tokens: list[str]
+) -> dict[str, Any] | None:
     values = _normalized_values(document)
-    token_sets = {family: tuple(set(lexical_tokens(value)) for value in family_values) for family, family_values in values.items()}
+    token_sets = {
+        family: tuple(set(lexical_tokens(value)) for value in family_values)
+        for family, family_values in values.items()
+    }
     score = 0
     matched: set[str] = set()
     evidence: list[dict[str, str]] = []
@@ -213,7 +226,10 @@ def _classify(candidates: list[dict[str, Any]]) -> str:
         return "low_confidence"
     if len(candidates) == 1:
         return "unique_candidate"
-    if candidates[0]["score"] == candidates[1]["score"] and candidates[0]["matched_query_tokens"] == candidates[1]["matched_query_tokens"]:
+    if (
+        candidates[0]["score"] == candidates[1]["score"]
+        and candidates[0]["matched_query_tokens"] == candidates[1]["matched_query_tokens"]
+    ):
         return "ambiguous_equivalence"
     return "multiple_candidates"
 
@@ -250,12 +266,22 @@ def discover(
     query_tokens = lexical_tokens(request["query"])
     if not query_tokens:
         raise DiscoveryError("invalid_request", caller_request_digest=caller_digest)
-    full = [candidate for document in corpus.documents if (candidate := _score_document(document, normalized_query, query_tokens)) is not None]
-    full.sort(key=lambda candidate: (-candidate["score"], candidate["ont_id"].encode(), 0 if candidate["kind"] == "concept" else 1))
+    full = [
+        candidate
+        for document in corpus.documents
+        if (candidate := _score_document(document, normalized_query, query_tokens)) is not None
+    ]
+    full.sort(
+        key=lambda candidate: (
+            -candidate["score"],
+            candidate["ont_id"].encode(),
+            0 if candidate["kind"] == "concept" else 1,
+        )
+    )
     for rank, candidate in enumerate(full, 1):
         candidate["rank"] = rank
     retrieval = _classify(full)
-    emitted = [dict(candidate) for candidate in full[:request["limits"]["candidates"]]]
+    emitted = [dict(candidate) for candidate in full[: request["limits"]["candidates"]]]
     result: dict[str, Any] = {
         "schema": "semantic-discovery-result.v0",
         "caller_request_digest": caller_digest,

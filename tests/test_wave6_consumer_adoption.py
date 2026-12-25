@@ -1,23 +1,23 @@
 from __future__ import annotations
 
-import hashlib
 import fcntl
+import hashlib
 import json
 import os
-import signal
 import shutil
+import signal
 import subprocess
-import threading
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from rocs_cli.wave1 import bootstrap
+from rocs_cli import __version__
 from rocs_cli.vendored import verify_vendored_hashes, write_materialization_receipt
 from rocs_cli.verified_runtime import render_ci_wrapper, render_cli_wrapper
-from rocs_cli import __version__
+from rocs_cli.wave1 import bootstrap
 from tests.test_workspace_resolution import _init_workspace_repo, _validate_receipt
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,16 +25,27 @@ FIXTURE = ROOT / "tests/fixtures/standalone-consumer"
 
 
 def fingerprint(root: Path) -> dict[str, str]:
-    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(root.rglob("*")) if p.is_file() and not p.is_symlink()}
+    return {
+        p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and not p.is_symlink()
+    }
 
 
 class Wave6ConsumerAdoptionTests(unittest.TestCase):
-    def _environment(self, repo: Path, profile: str, *, workspace: Path | None = None,
-                     extra_env: dict[str, str] | None = None) -> dict[str, str]:
+    def _environment(
+        self,
+        repo: Path,
+        profile: str,
+        *,
+        workspace: Path | None = None,
+        extra_env: dict[str, str] | None = None,
+    ) -> dict[str, str]:
         env = {
-            "PATH": "/must/not/be/executed", "HOME": str(repo.parent / "empty-home"),
-            "PYTHONPATH": "/must/not/be/imported", "PYTHONDONTWRITEBYTECODE": "1",
+            "PATH": "/must/not/be/executed",
+            "HOME": str(repo.parent / "empty-home"),
+            "PYTHONPATH": "/must/not/be/imported",
+            "PYTHONDONTWRITEBYTECODE": "1",
             "ROCS_CACHE_DIR": str(repo.parent / "empty-cache"),
             "ROCS_CI_PROFILE": profile,
         }
@@ -44,36 +55,66 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             env.update(extra_env)
         return env
 
-    def _run(self, repo: Path, command: str, profile: str, *, cwd: Path | None = None,
-             workspace: Path | None = None, extra_env: dict[str, str] | None = None,
-             arguments: list[str] | None = None, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    def _run(
+        self,
+        repo: Path,
+        command: str,
+        profile: str,
+        *,
+        cwd: Path | None = None,
+        workspace: Path | None = None,
+        extra_env: dict[str, str] | None = None,
+        arguments: list[str] | None = None,
+        input_text: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         env = self._environment(repo, profile, workspace=workspace, extra_env=extra_env)
-        return subprocess.run(["/bin/bash", str(repo / command), *(arguments or [])],
-                              cwd=cwd or repo, env=env, text=True, capture_output=True,
-                              input=input_text)
+        return subprocess.run(
+            ["/bin/bash", str(repo / command), *(arguments or [])],
+            cwd=cwd or repo,
+            env=env,
+            text=True,
+            capture_output=True,
+            input=input_text,
+        )
 
-    def test_generated_gate_and_hook_execute_hermetically_for_required_and_root_layout(self) -> None:
+    def test_generated_gate_and_hook_execute_hermetically_for_required_and_root_layout(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as td:
-            for repo_class, profile in (("required", "local-dev"), ("ontology_repo", "main-strict")):
+            for repo_class, profile in (
+                ("required", "local-dev"),
+                ("ontology_repo", "main-strict"),
+            ):
                 with self.subTest(repo_class=repo_class):
                     repo = Path(td) / repo_class
                     if repo_class == "required":
                         shutil.copytree(FIXTURE, repo)
                     else:
-                        repo.mkdir(); (repo / "manifest.yaml").write_text(
-                            "rocs:\n  layers:\n    - name: repo\n      path: src\n", "utf-8")
-                        (repo / "src").mkdir(); (repo / "src/unmanaged.md").write_bytes(b"keep\x00me")
-                    unmanaged = (repo / "src/unmanaged.md").read_bytes() if repo_class == "ontology_repo" else None
+                        repo.mkdir()
+                        (repo / "manifest.yaml").write_text(
+                            "rocs:\n  layers:\n    - name: repo\n      path: src\n", "utf-8"
+                        )
+                        (repo / "src").mkdir()
+                        (repo / "src/unmanaged.md").write_bytes(b"keep\x00me")
+                    unmanaged = (
+                        (repo / "src/unmanaged.md").read_bytes()
+                        if repo_class == "ontology_repo"
+                        else None
+                    )
                     bootstrap(repo, repo_class)
-                    self.assertFalse((repo / "ontology").exists() if repo_class == "ontology_repo" else False)
+                    self.assertFalse(
+                        (repo / "ontology").exists() if repo_class == "ontology_repo" else False
+                    )
                     first = fingerprint(repo)
                     bootstrap(repo, repo_class, converge=True)
                     self.assertEqual(first, fingerprint(repo))
                     if unmanaged is not None:
                         self.assertEqual((repo / "src/unmanaged.md").read_bytes(), unmanaged)
                     self.assertEqual(self._run(repo, "scripts/ci/full.sh", profile).returncode, 0)
-                    self.assertEqual(self._run(repo, ".githooks/pre-push", profile,
-                                               cwd=repo.parent).returncode, 0)
+                    self.assertEqual(
+                        self._run(repo, ".githooks/pre-push", profile, cwd=repo.parent).returncode,
+                        0,
+                    )
 
     def test_generated_generic_launcher_preserves_cli_and_fixed_gate_separation(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -83,29 +124,31 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             launcher = repo / "scripts/rocs.sh"
             self.assertTrue(launcher.stat().st_mode & 0o111)
             version = self._run(repo, "scripts/rocs.sh", "local-dev", arguments=["version"])
-            self.assertEqual((version.returncode, version.stdout, version.stderr),
-                             (0, f"rocs-cli {__version__}\n", ""))
+            self.assertEqual(
+                (version.returncode, version.stdout, version.stderr),
+                (0, f"rocs-cli {__version__}\n", ""),
+            )
             version_flag = self._run(repo, "scripts/rocs.sh", "local-dev", arguments=["--version"])
-            self.assertEqual((version_flag.returncode, version_flag.stdout, version_flag.stderr),
-                             (0, f"rocs-cli {__version__}\n", ""))
+            self.assertEqual(
+                (version_flag.returncode, version_flag.stdout, version_flag.stderr),
+                (0, f"rocs-cli {__version__}\n", ""),
+            )
             contracts = self._run(repo, "scripts/rocs.sh", "local-dev", arguments=["contracts"])
             self.assertEqual(contracts.returncode, 0, contracts.stderr)
             self.assertEqual(json.loads(contracts.stdout)["tool"]["version"], __version__)
             doctor = self._run(
-                repo, "scripts/rocs.sh", "local-dev",
+                repo,
+                "scripts/rocs.sh",
+                "local-dev",
                 arguments=["doctor", "--repo", str(repo)],
             )
             self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
             for arguments in ([], ["--which"], ["--doctor"]):
                 with self.subTest(arguments=arguments):
-                    result = self._run(
-                        repo, "scripts/rocs.sh", "local-dev", arguments=arguments
-                    )
+                    result = self._run(repo, "scripts/rocs.sh", "local-dev", arguments=arguments)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("usage:", result.stderr)
-            fixed = self._run(
-                repo, "scripts/ci/full.sh", "local-dev", arguments=["version"]
-            )
+            fixed = self._run(repo, "scripts/ci/full.sh", "local-dev", arguments=["version"])
             self.assertEqual(fixed.returncode, 0, fixed.stdout + fixed.stderr)
             self.assertNotIn(f"rocs-cli {__version__}", fixed.stdout)
             self.assertTrue((repo / "ontology/dist/summary.json").is_file())
@@ -138,41 +181,61 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             arguments = ["", "two words", "*?[x]", "--", "-n", "line1\nline2", "λ"]
             input_text = "stdin\x00payload\n"
             result = self._run(
-                repo, "scripts/rocs.sh", "local-dev",
-                arguments=arguments, input_text=input_text,
+                repo,
+                "scripts/rocs.sh",
+                "local-dev",
+                arguments=arguments,
+                input_text=input_text,
             )
             self.assertEqual(result.returncode, 37)
             self.assertEqual(json.loads(result.stdout), arguments)
-            self.assertEqual(
-                result.stderr.strip(), hashlib.sha256(input_text.encode()).hexdigest()
-            )
+            self.assertEqual(result.stderr.strip(), hashlib.sha256(input_text.encode()).hexdigest())
 
     def test_generated_generic_launcher_discovers_enclosing_workspace_for_refs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             workspace = Path(td) / "workspace"
-            _init_workspace_repo(workspace / "core/dep", project_path="core/dep",
-                                 tag="v1", make_mismatch=False)
-            manifest = ("rocs:\n  layers:\n    - name: dep\n      ref: '<repo:core/dep@v1>'\n"
-                        "    - name: core\n      path: ontology/src\n")
+            _init_workspace_repo(
+                workspace / "core/dep", project_path="core/dep", tag="v1", make_mismatch=False
+            )
+            manifest = (
+                "rocs:\n  layers:\n    - name: dep\n      ref: '<repo:core/dep@v1>'\n"
+                "    - name: core\n      path: ontology/src\n"
+            )
             inside = workspace / "team/repo"
             outside = Path(td) / "outside/repo"
             for repo in (inside, outside):
                 shutil.copytree(FIXTURE, repo)
                 (repo / "ontology/manifest.yaml").write_text(manifest, "utf-8")
                 bootstrap(repo, "required")
-            resolved = self._run(inside, "scripts/rocs.sh", "local-dev",
-                                 arguments=["validate", "--repo", str(inside)])
+            resolved = self._run(
+                inside,
+                "scripts/rocs.sh",
+                "local-dev",
+                arguments=["validate", "--repo", str(inside)],
+            )
             self.assertEqual(resolved.returncode, 0, resolved.stdout + resolved.stderr)
-            opted_out = self._run(inside, "scripts/rocs.sh", "local-dev",
-                                  arguments=["validate", "--repo", str(inside)],
-                                  extra_env={"ROCS_RESOLVE_REFS": "0"})
+            opted_out = self._run(
+                inside,
+                "scripts/rocs.sh",
+                "local-dev",
+                arguments=["validate", "--repo", str(inside)],
+                extra_env={"ROCS_RESOLVE_REFS": "0"},
+            )
             self.assertNotEqual(opted_out.returncode, 0)
             self.assertIn("--resolve-refs", opted_out.stdout + opted_out.stderr)
-            path_only = self._run(outside, "scripts/rocs.sh", "local-dev",
-                                  arguments=["validate", "--repo", str(outside), "--only", "path"])
+            path_only = self._run(
+                outside,
+                "scripts/rocs.sh",
+                "local-dev",
+                arguments=["validate", "--repo", str(outside), "--only", "path"],
+            )
             self.assertEqual(path_only.returncode, 0, path_only.stdout + path_only.stderr)
-            missing = self._run(outside, "scripts/rocs.sh", "local-dev",
-                                arguments=["validate", "--repo", str(outside)])
+            missing = self._run(
+                outside,
+                "scripts/rocs.sh",
+                "local-dev",
+                arguments=["validate", "--repo", str(outside)],
+            )
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("local ref not available", missing.stdout + missing.stderr)
 
@@ -247,31 +310,41 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "regular file"):
                 bootstrap(repo, "required", dry_run=True)
 
-
     def test_stage_setup_failure_releases_external_lock(self) -> None:
         import fcntl
 
         with tempfile.TemporaryDirectory() as td:
-            repo = Path(td) / "repo"; shutil.copytree(FIXTURE, repo)
-            with mock.patch("rocs_cli.wave1.tempfile.mkdtemp", side_effect=OSError("no stage")):
-                with self.assertRaisesRegex(OSError, "no stage"):
-                    bootstrap(repo, "required")
+            repo = Path(td) / "repo"
+            shutil.copytree(FIXTURE, repo)
+            with (
+                mock.patch("rocs_cli.wave1.tempfile.mkdtemp", side_effect=OSError("no stage")),
+                self.assertRaisesRegex(OSError, "no stage"),
+            ):
+                bootstrap(repo, "required")
             lock = repo.parent / ".repo.rocs-bootstrap.lock"
             with lock.open("a+b") as lock_file:
                 fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_concurrent_bootstraps_serialize_on_stable_external_lock(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            repo = Path(td) / "repo"; shutil.copytree(FIXTURE, repo)
+            repo = Path(td) / "repo"
+            shutil.copytree(FIXTURE, repo)
             lock = repo.parent / ".repo.rocs-bootstrap.lock"
-            lock.touch(); inode = lock.stat().st_ino
+            lock.touch()
+            inode = lock.stat().st_ino
             errors: list[BaseException] = []
+
             def run() -> None:
-                try: bootstrap(repo, "required", converge=True)
-                except BaseException as exc: errors.append(exc)
+                try:
+                    bootstrap(repo, "required", converge=True)
+                except BaseException as exc:
+                    errors.append(exc)
+
             threads = [threading.Thread(target=run) for _ in range(2)]
-            for thread in threads: thread.start()
-            for thread in threads: thread.join(60)
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
             self.assertFalse(errors)
             self.assertTrue(all(not thread.is_alive() for thread in threads))
             self.assertEqual(lock.stat().st_ino, inode)
@@ -280,7 +353,8 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
 
     def test_repeated_vendoring_does_not_nest_bootstrap_assets(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            repo = Path(td) / "repo"; shutil.copytree(FIXTURE, repo)
+            repo = Path(td) / "repo"
+            shutil.copytree(FIXTURE, repo)
             bootstrap(repo, "required")
             first = fingerprint(repo / "tools/rocs-cli")
             bootstrap(repo, "required", converge=True)
@@ -289,8 +363,11 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             nested = list(artifact.glob("src/rocs_cli/_bootstrap_assets/src/**"))
             self.assertEqual(nested, [])
             declared = set(json.loads((artifact / "VENDORED_HASHES.json").read_text())["files"])
-            actual = {p.relative_to(artifact).as_posix() for p in artifact.rglob("*")
-                      if p.is_file() and p.name != "VENDORED_HASHES.json"}
+            actual = {
+                p.relative_to(artifact).as_posix()
+                for p in artifact.rglob("*")
+                if p.is_file() and p.name != "VENDORED_HASHES.json"
+            }
             self.assertEqual(actual, declared)
             self.assertTrue(any(path.endswith(".py") for path in declared))
             self.assertTrue(any(path.endswith(".so") for path in declared))
@@ -298,9 +375,12 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             receipt = json.loads((artifact / "VENDORED_HASHES.json").read_text("utf-8"))
             self.assertEqual(receipt["upstream_version"], __version__)
             self.assertEqual(
-                receipt["uv_lock_sha256"], hashlib.sha256((artifact / "uv.lock").read_bytes()).hexdigest()
+                receipt["uv_lock_sha256"],
+                hashlib.sha256((artifact / "uv.lock").read_bytes()).hexdigest(),
             )
-            self.assertIn(f'version = "{__version__}"', (artifact / "pyproject.toml").read_text("utf-8"))
+            self.assertIn(
+                f'version = "{__version__}"', (artifact / "pyproject.toml").read_text("utf-8")
+            )
             self.assertIn(
                 f'name = "rocs-cli"\nversion = "{__version__}"',
                 (artifact / "uv.lock").read_text("utf-8"),
@@ -312,26 +392,42 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             repo = base / "repo"
             shutil.copytree(FIXTURE, repo)
             manifest = repo / "ontology/manifest.yaml"
-            manifest.write_text("rocs:\n  layers:\n    - name: dep\n      ref: '<repo:core/dep@v1>'\n"
-                                "    - name: core\n      path: ontology/src\n", "utf-8")
+            manifest.write_text(
+                "rocs:\n  layers:\n    - name: dep\n      ref: '<repo:core/dep@v1>'\n"
+                "    - name: core\n      path: ontology/src\n",
+                "utf-8",
+            )
             bootstrap(repo, "required")
             local = self._run(repo, "scripts/ci/full.sh", "local-dev")
             self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
             workspace = base / "workspace"
-            _init_workspace_repo(workspace / "core/dep", project_path="core/dep",
-                                 tag="v1", make_mismatch=True)
-            (workspace / "core/dep/ontology/src/system4d.yaml").write_text("system4d: {moved: true}\n", "utf-8")
-            subprocess.run(["git", "-C", str(workspace / "core/dep"), "commit", "-qam", "moved past v1"], check=True)
+            _init_workspace_repo(
+                workspace / "core/dep", project_path="core/dep", tag="v1", make_mismatch=True
+            )
+            (workspace / "core/dep/ontology/src/system4d.yaml").write_text(
+                "system4d: {moved: true}\n", "utf-8"
+            )
+            subprocess.run(
+                ["git", "-C", str(workspace / "core/dep"), "commit", "-qam", "moved past v1"],
+                check=True,
+            )
             for profile in ("main-strict", "branch-ci"):
-                # A checkout whose ontology moved past the pinned tag resolves the tag's exact bytes.
+                # Even if the checkout moved on, resolve the pinned tag's exact bytes.
                 strict = self._run(repo, "scripts/ci/full.sh", profile, workspace=workspace)
                 self.assertEqual(strict.returncode, 0, strict.stdout + strict.stderr)
                 receipt = _validate_receipt(repo)
-                self.assertEqual([layer["source"] for layer in receipt["layer_sources"] if layer["name"] == "dep"],
-                                 ["workspace_ref_snapshot"])
+                self.assertEqual(
+                    [
+                        layer["source"]
+                        for layer in receipt["layer_sources"]
+                        if layer["name"] == "dep"
+                    ],
+                    ["workspace_ref_snapshot"],
+                )
             missing = base / "workspace-without-tag"
-            _init_workspace_repo(missing / "core/dep", project_path="core/dep",
-                                 tag="v0", make_mismatch=True)
+            _init_workspace_repo(
+                missing / "core/dep", project_path="core/dep", tag="v0", make_mismatch=True
+            )
             for profile in ("main-strict", "branch-ci"):
                 # A workspace that lacks the pinned ref still fails closed.
                 strict = self._run(repo, "scripts/ci/full.sh", profile, workspace=missing)
@@ -343,7 +439,8 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             for relative in ("src/rocs_cli/__init__.py", "VENDORED_HASHES.json"):
                 with self.subTest(relative=relative):
                     repo = Path(td) / relative.replace("/", "-")
-                    shutil.copytree(FIXTURE, repo); bootstrap(repo, "required")
+                    shutil.copytree(FIXTURE, repo)
+                    bootstrap(repo, "required")
                     target = repo / "tools/rocs-cli" / relative
                     target.write_bytes(target.read_bytes() + b"\nTAMPERED\n")
                     result = self._run(repo, "scripts/ci/full.sh", "local-dev")
@@ -353,13 +450,16 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
     def test_valid_but_forged_lock_cannot_bless_tampered_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td) / "repo"
-            shutil.copytree(FIXTURE, repo); bootstrap(repo, "required")
+            shutil.copytree(FIXTURE, repo)
+            bootstrap(repo, "required")
             artifact = repo / "tools/rocs-cli"
             runtime = artifact / "src/rocs_cli/__init__.py"
             runtime.write_bytes(runtime.read_bytes() + b"\nFORGED\n")
             lock = artifact / "VENDORED_HASHES.json"
             payload = json.loads(lock.read_text("utf-8"))
-            payload["files"]["src/rocs_cli/__init__.py"] = hashlib.sha256(runtime.read_bytes()).hexdigest()
+            payload["files"]["src/rocs_cli/__init__.py"] = hashlib.sha256(
+                runtime.read_bytes()
+            ).hexdigest()
             lock.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", "utf-8")
             result = self._run(repo, "scripts/ci/full.sh", "local-dev")
             self.assertNotEqual(result.returncode, 0)
@@ -376,11 +476,16 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
                     env = self._environment(repo, "local-dev")
                     process = subprocess.Popen(
                         ["/bin/bash", str(repo / "scripts/ci/full.sh")],
-                        cwd=repo, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        cwd=repo,
+                        env=env,
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
                     )
                     deadline = time.monotonic() + 30
                     private_archive: Path | None = None
                     descriptor_root = Path(f"/proc/{process.pid}/fd")
+                    descriptors: list[Path]
                     while time.monotonic() < deadline:
                         try:
                             descriptors = list(descriptor_root.iterdir())
@@ -441,10 +546,13 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             original_receipt = json.loads(receipt_path.read_text("utf-8"))
 
             python_bin = shutil.which("python3", path="/usr/local/bin:/usr/bin:/bin")
-            self.assertIsNotNone(python_bin)
+            if python_bin is None:
+                self.fail("system python3 not found on the verified launcher PATH")
             native_result = subprocess.run(
                 [python_bin, "-I", "-S", "-B", "-c", "import _bisect; print(_bisect.__file__)"],
-                text=True, capture_output=True, check=True,
+                text=True,
+                capture_output=True,
+                check=True,
             )
             native_origin = Path(native_result.stdout.strip())
             self.assertTrue(native_origin.name.startswith("_bisect"))
@@ -462,9 +570,11 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
                 "import os as _sealed_os\n"
                 "from pathlib import Path as _SealedPath\n"
                 "import _bisect as _sealed_native\n"
-                "_sealed_data = _sealed_resources.files('rocs_cli').joinpath('_sealed_probe.txt').read_text(encoding='utf-8')\n"
+                "_sealed_data = _sealed_resources.files('rocs_cli')"
+                ".joinpath('_sealed_probe.txt').read_text(encoding='utf-8')\n"
                 "_SealedPath(_sealed_os.environ['ROCS_SEALED_PROBE']).write_text(\n"
-                "    _sealed_data + _sealed_native.__file__ + '\\n' + str(hasattr(_sealed_native, '__path__')) + '\\n',\n"
+                "    _sealed_data + _sealed_native.__file__ + '\\n' "
+                "+ str(hasattr(_sealed_native, '__path__')) + '\\n',\n"
                 "    encoding='utf-8',\n"
                 ")\n"
             )
@@ -485,11 +595,11 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             ok, errors = verify_vendored_hashes(artifact)
             self.assertTrue(ok, errors)
             receipt_digest = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
-            (repo / "scripts/ci/full.sh").write_text(
-                render_ci_wrapper(receipt_digest), "utf-8"
-            )
+            (repo / "scripts/ci/full.sh").write_text(render_ci_wrapper(receipt_digest), "utf-8")
             result = self._run(
-                repo, "scripts/ci/full.sh", "local-dev",
+                repo,
+                "scripts/ci/full.sh",
+                "local-dev",
                 extra_env={"ROCS_SEALED_PROBE": str(probe_path)},
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -525,15 +635,18 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             bootstrap(repo, "required")
             process = subprocess.Popen(
                 ["/bin/bash", str(repo / "scripts/ci/full.sh")],
-                cwd=repo, env=self._environment(repo, "local-dev"),
-                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                cwd=repo,
+                env=self._environment(repo, "local-dev"),
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
             descriptor_root = Path(f"/proc/{process.pid}/fd")
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 try:
                     names = [os.readlink(path) for path in descriptor_root.iterdir()]
-                except (FileNotFoundError, OSError):
+                except FileNotFoundError, OSError:
                     names = []
                 if any("memfd:rocs-verified-archive" in name for name in names):
                     break

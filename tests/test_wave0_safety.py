@@ -9,7 +9,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rocs_cli.capabilities import CAPABILITY_NAMES, CAPABILITY_REGISTRY_VERSION, CLASS_REQUIREMENTS, class_policy
+from rocs_cli.capabilities import (
+    CAPABILITY_NAMES,
+    CAPABILITY_REGISTRY_VERSION,
+    CLASS_REQUIREMENTS,
+    class_policy,
+)
 from rocs_cli.wave1 import bootstrap
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,8 +41,15 @@ def tree_fingerprint(root: Path) -> dict[str, tuple[int, str]]:
 
 class TestWave0Safety(unittest.TestCase):
     def run_full(self, repo: Path) -> subprocess.CompletedProcess[str]:
-        env = {**os.environ, "ROCS_REPO": str(repo), "ROCS_CMD": "true", "ROCS_CI_PROFILE": "local-dev"}
-        return subprocess.run(["bash", str(FULL)], cwd=ROOT, env=env, text=True, capture_output=True)
+        env = {
+            **os.environ,
+            "ROCS_REPO": str(repo),
+            "ROCS_CMD": "true",
+            "ROCS_CI_PROFILE": "local-dev",
+        }
+        return subprocess.run(
+            ["bash", str(FULL)], cwd=ROOT, env=env, text=True, capture_output=True
+        )
 
     def test_cleanup_accepts_spaces_and_removes_only_dist(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -79,7 +91,15 @@ class TestWave0Safety(unittest.TestCase):
                 before = tree_fingerprint(repo)
                 env = {**os.environ, "ROCS_BOOTSTRAP_FAIL_AFTER": point}
                 proc = subprocess.run(
-                    [sys.executable, "-m", "rocs_cli", "bootstrap", str(repo), "--class", "required"],
+                    [
+                        sys.executable,
+                        "-m",
+                        "rocs_cli",
+                        "bootstrap",
+                        str(repo),
+                        "--class",
+                        "required",
+                    ],
                     cwd=ROOT,
                     env=env,
                     text=True,
@@ -95,13 +115,20 @@ class TestWave0Safety(unittest.TestCase):
 
     def test_bootstrap_rejects_managed_symlink_without_touching_target(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            base = Path(td); repo = base / "repo"; outside = base / "outside.sh"
-            repo.mkdir(); outside.write_text("outside\n", "utf-8")
+            base = Path(td)
+            repo = base / "repo"
+            outside = base / "outside.sh"
+            repo.mkdir()
+            outside.write_text("outside\n", "utf-8")
             (repo / "scripts/ci").mkdir(parents=True)
             (repo / "scripts/ci/full.sh").symlink_to(outside)
             before = outside.read_bytes()
-            proc = subprocess.run([sys.executable, "-m", "rocs_cli", "bootstrap", str(repo),
-                "--class", "required"], cwd=ROOT, text=True, capture_output=True)
+            proc = subprocess.run(
+                [sys.executable, "-m", "rocs_cli", "bootstrap", str(repo), "--class", "required"],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+            )
             self.assertNotEqual(proc.returncode, 0)
             self.assertEqual(outside.read_bytes(), before)
             self.assertTrue((repo / "scripts/ci/full.sh").is_symlink())

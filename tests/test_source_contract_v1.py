@@ -26,7 +26,6 @@ from rocs_cli.intelligence import (
 from rocs_cli.layers import resolve_layers
 from rocs_cli.repo_view import load_repo_view
 from rocs_cli.semantic_snapshot import SnapshotError, capture_corpus
-from rocs_cli.wave1 import _source_commit
 from rocs_cli.source_contract import (
     SOURCE_CONTRACT_V1,
     SourceContractError,
@@ -47,6 +46,7 @@ from rocs_cli.vendored import (
     verify_vendored_hashes,
     write_materialization_receipt,
 )
+from rocs_cli.wave1 import _source_commit
 
 
 def _concept(
@@ -104,9 +104,7 @@ def _make_repo(base: Path, name: str = "ontology", *, selector: bool = True) -> 
     selector_line = f"  source_contract: {SOURCE_CONTRACT_V1}\n" if selector else ""
     (root / "manifest.yaml").write_text(
         "rocs:\n"
-        "  layer: core\n"
-        + selector_line
-        + "  profiles:\n"
+        "  layer: core\n" + selector_line + "  profiles:\n"
         "    default: kernel-v1\n"
         "    kernel-v1:\n"
         "      include_layers: [core]\n",
@@ -138,13 +136,12 @@ def _run(argv: list[str]) -> tuple[int, str]:
 class OntologyMarkdownV1ParserTests(unittest.TestCase):
     def test_valid_concept_relation_and_non_normative_system4d(self) -> None:
         concept = _concept(
-            top="system4d:\n  fog:\n    risks: []\n    assumptions: []\n    exceptions: []\n    debt: []\n"
+            top="system4d:\n  fog:\n    risks: []\n    assumptions: []\n"
+            "    exceptions: []\n    debt: []\n"
         ).encode()
         parsed = parse_ontology_markdown_v1(concept, "reference/concepts/core.Actor.md")
         self.assertEqual((parsed.ont_id, parsed.kind), ("core.Actor", "concept"))
-        relation = parse_ontology_markdown_v1(
-            _relation().encode(), "reference/relations/is_a.md"
-        )
+        relation = parse_ontology_markdown_v1(_relation().encode(), "reference/relations/is_a.md")
         self.assertEqual(relation.ont["axis_default"], "parents")
         self.assertIn("system4d", parsed.frontmatter)
 
@@ -165,7 +162,9 @@ class OntologyMarkdownV1ParserTests(unittest.TestCase):
             parse_ontology_markdown_v1(
                 valid, "reference/concepts/core.Actor.md", operation_max_depth=1
             )
-        self.assertEqual((depth.exception.kind, depth.exception.phase), ("resource_exhausted", "resource"))
+        self.assertEqual(
+            (depth.exception.kind, depth.exception.phase), ("resource_exhausted", "resource")
+        )
         with self.assertRaises(SourceContractError) as items:
             parse_ontology_markdown_v1(
                 valid, "reference/concepts/core.Actor.md", operation_max_items=2
@@ -183,8 +182,12 @@ class OntologyMarkdownV1ParserTests(unittest.TestCase):
             ),
             "merge": valid.replace("ont:\n", "ont:\n  <<: {unknown: value}\n"),
             "tag": valid.replace("  description: An actor", "  description: !!str An actor"),
-            "non-string-key": valid.replace("  description: An actor", "  true: value\n  description: An actor"),
-            "document-marker": valid.replace("  description: An actor", "  description: An actor\n..."),
+            "non-string-key": valid.replace(
+                "  description: An actor", "  true: value\n  description: An actor"
+            ),
+            "document-marker": valid.replace(
+                "  description: An actor", "  description: An actor\n..."
+            ),
         }
         for name, text in cases.items():
             with self.subTest(name=name), self.assertRaises(SourceContractError) as raised:
@@ -193,20 +196,41 @@ class OntologyMarkdownV1ParserTests(unittest.TestCase):
 
     def test_closed_field_types_paths_and_implicit_coercion(self) -> None:
         cases = [
-            (_concept().replace("description: An actor", "description: 1"), "reference/concepts/core.Actor.md", "schema"),
-            (_concept(extra_ont="  lint_ignore: [LINT001]\n"), "reference/concepts/core.Actor.md", "schema"),
+            (
+                _concept().replace("description: An actor", "description: 1"),
+                "reference/concepts/core.Actor.md",
+                "schema",
+            ),
+            (
+                _concept(extra_ont="  lint_ignore: [LINT001]\n"),
+                "reference/concepts/core.Actor.md",
+                "schema",
+            ),
             (_concept(), "reference/concepts/not-the-id.md", "identity"),
-            (_relation().replace("transitive: true", "transitive: yes"), "reference/relations/is_a.md", "schema"),
-            (_relation().replace("symmetric: false", 'symmetric: "false"'), "reference/relations/is_a.md", "schema"),
+            (
+                _relation().replace("transitive: true", "transitive: yes"),
+                "reference/relations/is_a.md",
+                "schema",
+            ),
+            (
+                _relation().replace("symmetric: false", 'symmetric: "false"'),
+                "reference/relations/is_a.md",
+                "schema",
+            ),
             (_relation(label="not/path"), "reference/relations/not-path.md", "identity"),
         ]
         for text, path, phase in cases:
-            with self.subTest(path=path, phase=phase), self.assertRaises(SourceContractError) as raised:
+            with (
+                self.subTest(path=path, phase=phase),
+                self.assertRaises(SourceContractError) as raised,
+            ):
                 parse_ontology_markdown_v1(text.encode(), path)
             self.assertEqual(raised.exception.phase, phase)
 
     def test_placeholder_has_last_error_precedence(self) -> None:
-        malformed = _concept(body="<placeholder>\n").replace("description: An actor", "description: 7")
+        malformed = _concept(body="<placeholder>\n").replace(
+            "description: An actor", "description: 7"
+        )
         with self.assertRaises(SourceContractError) as raised:
             parse_ontology_markdown_v1(malformed.encode(), "reference/concepts/core.Actor.md")
         self.assertEqual(raised.exception.phase, "schema")
@@ -223,21 +247,33 @@ class SourceContractDispatchTests(unittest.TestCase):
             repo = _make_repo(Path(td))
             view = load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
             self.assertEqual((len(view.concepts), len(view.relations)), (1, 1))
-            self.assertTrue(all(doc.source_contract == SOURCE_CONTRACT_V1 for doc in [*view.concepts.values(), *view.relations.values()]))
+            self.assertTrue(
+                all(
+                    doc.source_contract == SOURCE_CONTRACT_V1
+                    for doc in [*view.concepts.values(), *view.relations.values()]
+                )
+            )
             layers, _meta = resolve_layers(repo, profile="kernel-v1", resolve_refs=False)
             corpus = capture_corpus(layers, profile="kernel-v1", limits=dict(DEFAULT_LIMITS))
-            self.assertEqual({doc.ont_id for doc in corpus.documents}, {"core.Actor", "core.rel.is_a"})
-            self.assertTrue(all(doc.source_contract == SOURCE_CONTRACT_V1 for doc in corpus.documents))
+            self.assertEqual(
+                {doc.ont_id for doc in corpus.documents}, {"core.Actor", "core.rel.is_a"}
+            )
+            self.assertTrue(
+                all(doc.source_contract == SOURCE_CONTRACT_V1 for doc in corpus.documents)
+            )
 
     def test_file_backed_loader_prechecks_and_bounds_document_reads(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = _make_repo(Path(td))
             path = repo / "src/reference/concepts/core.Actor.md"
             path.write_bytes(b"x" * 1_048_577)
-            with patch("rocs_cli.model.os.read") as read, self.assertRaises(RocsCliError) as oversized:
+            with (
+                patch("rocs_cli.model.os.read") as read,
+                self.assertRaises(RocsCliError) as oversized,
+            ):
                 load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
             read.assert_not_called()
-            self.assertEqual(oversized.exception.details.get("phase"), "resource")
+            self.assertEqual((oversized.exception.details or {}).get("phase"), "resource")
 
             path.write_text(_concept(), "utf-8")
             total = 0
@@ -252,9 +288,12 @@ class SourceContractDispatchTests(unittest.TestCase):
                 total += len(chunk)
                 return chunk
 
-            with patch("rocs_cli.model.os.read", side_effect=growing_read), self.assertRaises(RocsCliError) as grew:
+            with (
+                patch("rocs_cli.model.os.read", side_effect=growing_read),
+                self.assertRaises(RocsCliError) as grew,
+            ):
                 load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
-            self.assertEqual(grew.exception.details.get("phase"), "resource")
+            self.assertEqual((grew.exception.details or {}).get("phase"), "resource")
             self.assertEqual(total, 1_048_577)
             self.assertLessEqual(max(requested), 65_536)
 
@@ -265,9 +304,9 @@ class SourceContractDispatchTests(unittest.TestCase):
             concept.rename(repo / "src/reference/concepts/legacy-name.md")
             relation = repo / "src/reference/relations/is_a.md"
             relation.write_text(
-                _relation().replace("  axis_default: parents\n", "").replace(
-                    "ont:\n", "legacy_guidance: retained\nont:\n"
-                ),
+                _relation()
+                .replace("  axis_default: parents\n", "")
+                .replace("ont:\n", "legacy_guidance: retained\nont:\n"),
                 "utf-8",
             )
             view = load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
@@ -275,7 +314,9 @@ class SourceContractDispatchTests(unittest.TestCase):
             self.assertIsNone(view.layers[0].source_contract)
             manifest = repo / "manifest.yaml"
             manifest.write_text(
-                manifest.read_text("utf-8").replace("  layer: core\n", f"  layer: core\n  source_contract: {SOURCE_CONTRACT_V1}\n"),
+                manifest.read_text("utf-8").replace(
+                    "  layer: core\n", f"  layer: core\n  source_contract: {SOURCE_CONTRACT_V1}\n"
+                ),
                 "utf-8",
             )
             with self.assertRaises(RocsCliError):
@@ -287,11 +328,11 @@ class SourceContractDispatchTests(unittest.TestCase):
             repo = _make_repo(base)
             concept = repo / "src/reference/concepts/core.Actor.md"
             concept.write_text(
-                _concept(relations="[{type: missing, target: core.Missing}]") , "utf-8"
+                _concept(relations="[{type: missing, target: core.Missing}]"), "utf-8"
             )
             with self.assertRaises(RocsCliError) as unresolved:
                 load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
-            self.assertEqual(unresolved.exception.details.get("phase"), "reference")
+            self.assertEqual((unresolved.exception.details or {}).get("phase"), "reference")
 
             concept.write_text(_concept(), "utf-8")
             nested = repo / "src/reference/concepts/nested"
@@ -299,7 +340,7 @@ class SourceContractDispatchTests(unittest.TestCase):
             (nested / "hidden.md").write_text(_concept("core.Hidden"), "utf-8")
             with self.assertRaises(RocsCliError) as membership:
                 load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
-            self.assertEqual(membership.exception.details.get("phase"), "identity")
+            self.assertEqual((membership.exception.details or {}).get("phase"), "identity")
 
     def test_deprecation_uniqueness_and_reciprocal_inverse_are_corpus_checks(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -320,11 +361,15 @@ class SourceContractDispatchTests(unittest.TestCase):
             )
             relations = repo / "src/reference/relations"
             relations.joinpath("parent_of.md").write_text(
-                _relation("core.rel.parent_of", label="parent_of", extra_ont="  inverse: child_of\n"),
+                _relation(
+                    "core.rel.parent_of", label="parent_of", extra_ont="  inverse: child_of\n"
+                ),
                 "utf-8",
             )
             relations.joinpath("child_of.md").write_text(
-                _relation("core.rel.child_of", label="child_of", extra_ont="  inverse: parent_of\n"),
+                _relation(
+                    "core.rel.child_of", label="child_of", extra_ont="  inverse: parent_of\n"
+                ),
                 "utf-8",
             )
             view = load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
@@ -334,9 +379,11 @@ class SourceContractDispatchTests(unittest.TestCase):
             )
             with self.assertRaises(RocsCliError) as inverse:
                 load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
-            self.assertEqual(inverse.exception.details.get("phase"), "reference")
+            self.assertEqual((inverse.exception.details or {}).get("phase"), "reference")
             relations.joinpath("child_of.md").write_text(
-                _relation("core.rel.child_of", label="child_of", extra_ont="  inverse: parent_of\n"),
+                _relation(
+                    "core.rel.child_of", label="child_of", extra_ont="  inverse: parent_of\n"
+                ),
                 "utf-8",
             )
             concepts.joinpath("core.Old.md").write_text(
@@ -354,7 +401,7 @@ class SourceContractDispatchTests(unittest.TestCase):
             )
             with self.assertRaises(RocsCliError) as lifecycle:
                 load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
-            self.assertEqual(lifecycle.exception.details.get("phase"), "reference")
+            self.assertEqual((lifecycle.exception.details or {}).get("phase"), "reference")
 
     def test_mixed_layers_dispatch_their_adjacent_manifest_selectors(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -387,9 +434,14 @@ class SourceContractDispatchTests(unittest.TestCase):
 
     def test_all_interpreting_cli_paths_reject_one_v1_schema_violation(self) -> None:
         commands = [
-            ["summary", "--json"], ["validate", "--json"], ["build", "--json"],
-            ["lint", "--json"], ["graph", "--json"], ["check-inverses", "--json"],
-            ["normalize"], ["pack", "core.Actor", "--json"],
+            ["summary", "--json"],
+            ["validate", "--json"],
+            ["build", "--json"],
+            ["lint", "--json"],
+            ["graph", "--json"],
+            ["check-inverses", "--json"],
+            ["normalize"],
+            ["pack", "core.Actor", "--json"],
         ]
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
@@ -419,13 +471,25 @@ class SourceContractDispatchTests(unittest.TestCase):
                 self.assertTrue(claim["complete"])
             view = load_repo_view(repo, profile="kernel-v1", resolve_refs=False)
             docs = [*view.concepts.values(), *view.relations.values()]
-            self.assertIsNone(source_contract_conformance(docs, view.layers, operation="summary", complete_success=False))
-            self.assertIsNone(source_contract_conformance(
-                docs, view.layers, operation="summary", complete_success=True, resource_exhausted=True
-            ))
-            self.assertIsNone(source_contract_conformance(
-                docs, view.layers, operation="context.create", complete_success=True
-            ))
+            self.assertIsNone(
+                source_contract_conformance(
+                    docs, view.layers, operation="summary", complete_success=False
+                )
+            )
+            self.assertIsNone(
+                source_contract_conformance(
+                    docs,
+                    view.layers,
+                    operation="summary",
+                    complete_success=True,
+                    resource_exhausted=True,
+                )
+            )
+            self.assertIsNone(
+                source_contract_conformance(
+                    docs, view.layers, operation="context.create", complete_success=True
+                )
+            )
             path = repo / "src/reference/concepts/core.Actor.md"
             path.write_text(_concept(body="<not-admitted>\n"), "utf-8")
             code, output = _run(["summary", "--repo", str(repo), "--json"])
@@ -438,9 +502,7 @@ class SourceContractDispatchTests(unittest.TestCase):
             repo = _make_repo(base)
             malformed = repo / "src/reference/concepts/core.Actor.md"
             malformed.write_text(_concept(body="<raw-custody-placeholder>\n"), "utf-8")
-            capsule = create_capsule(
-                repo, [("src/reference/concepts/core.Actor.md", "path")]
-            )
+            capsule = create_capsule(repo, [("src/reference/concepts/core.Actor.md", "path")])
             self.assertEqual(validate_capsule(capsule), capsule)
             self.assertNotIn("conformance", json.dumps(capsule))
             with self.assertRaises(TransactionError):
@@ -483,9 +545,12 @@ class SourceContractDispatchTests(unittest.TestCase):
                 "owner": "owner:ontology",
                 "manifest": {
                     "path": "manifest.yaml",
-                    "sha256": "sha256:" + hashlib.sha256((repo / "manifest.yaml").read_bytes()).hexdigest(),
+                    "sha256": "sha256:"
+                    + hashlib.sha256((repo / "manifest.yaml").read_bytes()).hexdigest(),
                 },
-                "inputs": [{"path": rel, "layer": "path", "sha256": capsule["inputs"][0]["sha256"]}],
+                "inputs": [
+                    {"path": rel, "layer": "path", "sha256": capsule["inputs"][0]["sha256"]}
+                ],
             }
             authority = {**authority_body, "authority_artifact_digest": _digest(authority_body)}
             effects = {
@@ -547,9 +612,7 @@ class SchemaThreeMaterializationTests(unittest.TestCase):
         (bundle / "rocs.py").write_text("pass\n", "utf-8")
         (bundle / "src/rocs_cli/__init__.py").write_text("__version__='x'\n", "utf-8")
         (bundle / "extra.bin").write_bytes(b"\x00exact\xff")
-        write_materialization_receipt(
-            bundle, upstream_version="0.3.0", source_commit="a" * 40
-        )
+        write_materialization_receipt(bundle, upstream_version="0.3.0", source_commit="a" * 40)
         return bundle
 
     def test_schema_three_binds_git_lock_complete_files_and_jcs_digest(self) -> None:
@@ -623,7 +686,9 @@ class SchemaThreeMaterializationTests(unittest.TestCase):
                     if name == "source":
                         receipt["source_commit"] = "A" * 40
                         receipt["bundle_manifest_digest"] = bundle_manifest_digest(receipt)
-                        receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8")
+                        receipt_path.write_text(
+                            json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8"
+                        )
                     elif name == "missing":
                         (candidate / "extra.bin").unlink()
                     elif name == "extra":
@@ -636,10 +701,14 @@ class SchemaThreeMaterializationTests(unittest.TestCase):
                             (candidate / "uv.lock").read_bytes()
                         ).hexdigest()
                         receipt["bundle_manifest_digest"] = bundle_manifest_digest(receipt)
-                        receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8")
+                        receipt_path.write_text(
+                            json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8"
+                        )
                     else:
                         receipt["bundle_manifest_digest"] = "sha256:" + "0" * 64
-                        receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8")
+                        receipt_path.write_text(
+                            json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8"
+                        )
                     ok, errors = verify_vendored_hashes(candidate)
                     self.assertFalse(ok, errors)
 

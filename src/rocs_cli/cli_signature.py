@@ -22,7 +22,7 @@ def _sorted_unique(xs: list[str]) -> tuple[str, ...]:
     return tuple(sorted(out))
 
 
-def cli_signature() -> dict:
+def cli_signature() -> dict[str, object]:
     """Deterministic, machine-readable CLI signature for doc/tests.
 
     Intent:
@@ -53,5 +53,7 @@ def cli_signature() -> dict:
 
     return {
         "global_options": _sorted_unique(global_opts),
-        "commands": {k: {"option_strings": list(v.option_strings)} for k, v in sorted(subcommands.items())},
+        "commands": {
+            k: {"option_strings": list(v.option_strings)} for k, v in sorted(subcommands.items())
+        },
     }

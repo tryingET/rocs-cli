@@ -3,24 +3,48 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-
-import yaml
+from typing import Any
 
 from rocs_cli.errors import RocsCliError
-from rocs_cli.managed_surface import configured_output_root
+from rocs_cli.layer_manifest import (
+    _require_layer_locator,
+    _require_mapping,
+    _require_optional_list,
+)
+from rocs_cli.layer_manifest import (
+    default_repo_src_path as default_repo_src_path,
+)
+from rocs_cli.layer_manifest import (
+    dist_dir as dist_dir,
+)
+from rocs_cli.layer_manifest import (
+    load_manifest as load_manifest,
+)
+from rocs_cli.layer_manifest import (
+    manifest_candidates as manifest_candidates,
+)
+from rocs_cli.layer_manifest import (
+    manifest_path as manifest_path,
+)
+from rocs_cli.layer_manifest import (
+    ontology_root as ontology_root,
+)
+from rocs_cli.layer_manifest import (
+    repo_root as repo_root,
+)
+from rocs_cli.managed_surface import configured_output_root as configured_output_root
 from rocs_cli.source_contract import SourceContractSelectorError, source_contract_for_src_root
 from rocs_cli.workspace import (
     git_head_sha,
     git_rev_sha,
-    workspace_repo_exists,
     pick_workspace_repo_root,
-    workspace_ref_mode_from_env,
-    workspace_root_from_env,
     workspace_gitlink,
     workspace_ref_binding,
+    workspace_ref_mode_from_env,
     workspace_ref_snapshot,
+    workspace_repo_exists,
+    workspace_root_from_env,
 )
-
 
 REF_LOCATOR_RE = re.compile(r"^<(repo|gitlab):([^@>]+)@([^>]+)>$")
 
@@ -37,106 +61,11 @@ class LayerSpec:
     binding: tuple[tuple[str, str], ...] | None = None
 
 
-def repo_root(repo: str) -> Path:
-    return Path(repo).resolve()
-
-
-def manifest_candidates(repo_root: Path) -> tuple[Path, ...]:
-    root_manifest = repo_root / "manifest.yaml"
-    nested_manifest = repo_root / "ontology" / "manifest.yaml"
-    if repo_root.name == "ontology":
-        return (root_manifest, nested_manifest)
-    return (nested_manifest, root_manifest)
-
-
-def ontology_root(repo_root: Path) -> Path:
-    root_manifest = repo_root / "manifest.yaml"
-    nested_manifest = repo_root / "ontology" / "manifest.yaml"
-    root_exists = root_manifest.exists()
-    nested_exists = nested_manifest.exists()
-
-    if root_exists and nested_exists:
-        raise RocsCliError(
-            kind="config",
-            message=(
-                "ambiguous ontology root: both manifest.yaml and "
-                "ontology/manifest.yaml exist"
-            ),
-            details={
-                "repo_root": str(repo_root),
-                "candidates": [str(root_manifest), str(nested_manifest)],
-            },
-        )
-    if root_exists:
-        return repo_root
-    if nested_exists:
-        return repo_root / "ontology"
-    if (repo_root / "ontology").exists():
-        return repo_root / "ontology"
-    if repo_root.name == "ontology":
-        return repo_root
-    return repo_root / "ontology"
-
-
-def manifest_path(repo_root: Path) -> Path:
-    return ontology_root(repo_root) / "manifest.yaml"
-
-
-def dist_dir(repo_root: Path) -> Path:
-    root = repo_root.expanduser().resolve()
-    ontology = ontology_root(root)
-    return configured_output_root(root, ontology) or ontology / "dist"
-
-
-def default_repo_src_path(repo_root: Path) -> str:
-    return "src" if ontology_root(repo_root) == repo_root else "ontology/src"
-
-
-def _require_mapping(value: object, *, where: str) -> dict:
-    if not isinstance(value, dict):
-        raise RocsCliError(kind="config", message=f"{where} must be a mapping")
-    return value
-
-
-def _require_optional_list(value: object, *, where: str) -> list:
-    if value is None:
-        return []
-    if not isinstance(value, list):
-        raise RocsCliError(kind="config", message=f"{where} must be a list")
-    return value
-
-
-def _require_layer_locator(cfg: dict, *, layer_name: str) -> tuple[str, str]:
-    has_path = "path" in cfg
-    has_ref = "ref" in cfg
-    if has_path == has_ref:
-        raise RocsCliError(
-            kind="config",
-            message=f"layer {layer_name!r} must declare exactly one of path or ref",
-            details={"layer": layer_name, "layer_keys": sorted(str(k) for k in cfg.keys())},
-        )
-    key = "path" if has_path else "ref"
-    return key, str(cfg[key])
-
-
-def load_manifest(repo_root: Path) -> dict:
-    p = manifest_path(repo_root)
-    if not p.exists():
-        raise RocsCliError(kind="config", message=f"missing ontology manifest: {p}", details={"path": str(p)})
-    try:
-        raw = yaml.safe_load(p.read_text("utf-8")) or {}
-    except yaml.YAMLError as e:
-        raise RocsCliError(kind="config", message=f"invalid ontology manifest YAML: {e}", details={"path": str(p)}) from e
-    if not isinstance(raw, dict):
-        raise RocsCliError(kind="config", message="ontology manifest root must be a mapping", details={"path": str(p)})
-    return raw
-
-
 def parse_ref_locator(locator: str) -> tuple[str, str, str] | None:
     m = REF_LOCATOR_RE.match(locator.strip())
     if not m:
         return None
-    return m.group(1), m.group(2), m.group(3)
+    return str(m[1]), str(m[2]), str(m[3])
 
 
 def _unsupported_gitlab_locator(locator: str, *, project_path: str, ref: str) -> RocsCliError:
@@ -146,12 +75,23 @@ def _unsupported_gitlab_locator(locator: str, *, project_path: str, ref: str) ->
             f"legacy gitlab ref locators are no longer supported: {locator} "
             f"(migrate to <repo:{project_path}@{ref}> and resolve from a local workspace checkout)"
         ),
-        details={"locator": locator, "project_path": project_path, "ref": ref, "replacement": f"<repo:{project_path}@{ref}>"},
+        details={
+            "locator": locator,
+            "project_path": project_path,
+            "ref": ref,
+            "replacement": f"<repo:{project_path}@{ref}>",
+        },
     )
 
 
 def _strict_workspace_binding(
-    ws_repo_root: Path, want: str, *, locator: str, ref: str, notes: dict, details: dict
+    ws_repo_root: Path,
+    want: str,
+    *,
+    locator: str,
+    ref: str,
+    notes: dict[str, Any],
+    details: dict[str, Any],
 ) -> tuple[Path, str]:
     """Bind a strict ref layer to the exact ontology bytes of `ref` (the resolved commit `want`).
 
@@ -174,15 +114,23 @@ def _strict_workspace_binding(
         src = f"{bind_subpath}/src" if bind_subpath else "src"
         where = f"{ref!r} has no committed {src} in {bind_root}"
         if pinned is not None:
-            where = f"{ref!r} pins submodule {subpath!r} at {pinned}, which has no {src} in a clone at {bind_root}"
+            where = (
+                f"{ref!r} pins submodule {subpath!r} at {pinned}, "
+                f"which has no {src} in a clone at {bind_root}"
+            )
         raise RocsCliError(
             kind="not_found",
             message=(
-                f"local ref not available in workspace: {locator} (strict mode reads committed bytes only, "
-                f"and {where}; an ignored or unpinned nested-repository ontology is not part of the ref. "
+                f"local ref not available in workspace: {locator} "
+                f"(strict mode reads committed bytes only, and {where}; an ignored or "
+                "unpinned nested-repository ontology is not part of the ref. "
                 "Commit or check it out there, or use --workspace-ref-mode loose)"
             ),
-            details={**details, "missing_tree": src, **({"submodule_commit": pinned} if pinned else {})},
+            details={
+                **details,
+                "missing_tree": src,
+                **({"submodule_commit": pinned} if pinned else {}),
+            },
         )
     notes["workspace"]["binding"] = {"requested_ref": ref, "resolved_commit": want, **binding}
     if pinned is not None:
@@ -201,7 +149,7 @@ def _repo_root_for_ref(
     resolve_refs: bool,
     workspace_root: Path | None,
     workspace_ref_mode: str,
-) -> tuple[Path, str, str, dict]:
+) -> tuple[Path, str, str, dict[str, Any]]:
     parsed = parse_ref_locator(locator)
     if not parsed:
         raise RocsCliError(
@@ -214,13 +162,17 @@ def _repo_root_for_ref(
     if not resolve_refs:
         raise RocsCliError(
             kind="offline-first",
-            message=f"ref layer requires resolution: {locator} (rerun with --resolve-refs; local-first default keeps ref resolution explicit)",
+            message=(
+                f"ref layer requires resolution: {locator} (rerun with --resolve-refs; "
+                "local-first default keeps ref resolution explicit)"
+            ),
         )
 
-    notes: dict = {"scheme": scheme, "workspace": {"present": False, "used": False, "reason": None}}
-    mismatch_details: dict | None = None
+    workspace: dict[str, object] = {"present": False, "used": False, "reason": None}
+    notes: dict[str, Any] = {"scheme": scheme, "workspace": workspace}
+    mismatch_details: dict[str, Any] | None = None
 
-    details: dict = {
+    details: dict[str, Any] = {
         "project_path": project_path,
         "requested_ref": ref,
     }
@@ -252,7 +204,11 @@ def _repo_root_for_ref(
             }
             if want is not None:
                 bound, source = _strict_workspace_binding(
-                    ws_repo_root, want, locator=locator, ref=ref, notes=notes,
+                    ws_repo_root,
+                    want,
+                    locator=locator,
+                    ref=ref,
+                    notes=notes,
                     details={**details, "workspace_ref_mismatch": mismatch_details},
                 )
                 return bound, locator, source, notes
@@ -281,7 +237,7 @@ def resolve_ref_repo_root(
     resolve_refs: bool,
     workspace_root: str | Path | None = None,
     workspace_ref_mode: str | None = None,
-) -> tuple[Path, str, dict]:
+) -> tuple[Path, str, dict[str, Any]]:
     if isinstance(workspace_root, str):
         ws_root = Path(workspace_root).expanduser().resolve()
     elif isinstance(workspace_root, Path):
@@ -302,7 +258,7 @@ def resolve_ref_repo_root(
     return repo, source, notes
 
 
-def _strict_binding(notes: dict) -> tuple[tuple[str, str], ...] | None:
+def _strict_binding(notes: dict[str, Any]) -> tuple[tuple[str, str], ...] | None:
     binding = (notes.get("workspace") or {}).get("binding")
     if not isinstance(binding, dict):
         return None
@@ -310,7 +266,11 @@ def _strict_binding(notes: dict) -> tuple[tuple[str, str], ...] | None:
         ("ontology_tree", str(binding["tree"])),
         ("requested_ref", str(binding["requested_ref"])),
         ("resolved_commit", str(binding["resolved_commit"])),
-        *((("submodule_commit", str(binding["submodule_commit"])),) if "submodule_commit" in binding else ()),
+        *(
+            (("submodule_commit", str(binding["submodule_commit"])),)
+            if "submodule_commit" in binding
+            else ()
+        ),
     )
 
 
@@ -331,7 +291,7 @@ def _src_root_for_ref(
     resolve_refs: bool,
     workspace_root: Path | None,
     workspace_ref_mode: str,
-) -> tuple[Path, str, str, dict]:
+) -> tuple[Path, str, str, dict[str, Any]]:
     repo, origin, source, notes = _repo_root_for_ref(
         locator,
         resolve_refs=resolve_refs,
@@ -350,38 +310,49 @@ def resolve_layers(
     workspace_ref_mode: str | None = None,
     only: str | None = None,
     layer: str | None = None,
-) -> tuple[list[LayerSpec], dict]:
+) -> tuple[list[LayerSpec], dict[str, Any]]:
     manifest = load_manifest(repo_root)
     rocs_raw = manifest.get("rocs")
     rocs = _require_mapping(rocs_raw, where="manifest.rocs") if rocs_raw is not None else {}
     profiles_raw = rocs.get("profiles")
-    profiles = _require_mapping(profiles_raw, where="manifest.rocs.profiles") if profiles_raw is not None else {}
+    profiles = (
+        _require_mapping(profiles_raw, where="manifest.rocs.profiles")
+        if profiles_raw is not None
+        else {}
+    )
 
     default_profile = profiles.get("default")
     if profile is None and isinstance(default_profile, str) and default_profile:
         profile = default_profile
 
-    layer_cfgs: list[dict] = []
+    layer_cfgs: list[dict[str, Any]] = []
     layers_raw = rocs.get("layers")
     if layers_raw is not None:
         for x in _require_optional_list(layers_raw, where="manifest.rocs.layers"):
             if not isinstance(x, dict):
-                raise RocsCliError(kind="config", message=f"manifest.rocs.layers entries must be mappings: {x!r}")
+                raise RocsCliError(
+                    kind="config", message=f"manifest.rocs.layers entries must be mappings: {x!r}"
+                )
             layer_cfgs.append(x)
     else:
         # Back-compat: rocs.layer + depends_on list.
         deps = _require_optional_list(rocs.get("depends_on"), where="manifest.rocs.depends_on")
         for d in deps:
             if not isinstance(d, dict):
-                raise RocsCliError(kind="config", message=f"manifest.rocs.depends_on entries must be mappings: {d!r}")
+                raise RocsCliError(
+                    kind="config",
+                    message=f"manifest.rocs.depends_on entries must be mappings: {d!r}",
+                )
             if d.get("ref"):
-                layer_cfgs.append({"name": str(d.get("layer") or ""), "ref": str(d.get("ref") or "")})
+                layer_cfgs.append(
+                    {"name": str(d.get("layer") or ""), "ref": str(d.get("ref") or "")}
+                )
         self_name = str(rocs.get("layer") or "repo")
         layer_cfgs.append({"name": self_name, "path": default_repo_src_path(repo_root)})
 
     include: set[str] | None = None
     exclude: set[str] = set()
-    profile_def: dict | None = None
+    profile_def: dict[str, Any] | None = None
     if profile:
         profile_def = profiles.get(profile)
         if not isinstance(profile_def, dict):
@@ -393,18 +364,32 @@ def resolve_layers(
         inc = profile_def.get("include_layers")
         exc = profile_def.get("exclude_layers")
         if inc is not None:
-            include = {str(x) for x in _require_optional_list(inc, where=f"manifest.rocs.profiles.{profile}.include_layers")}
+            include = {
+                str(x)
+                for x in _require_optional_list(
+                    inc, where=f"manifest.rocs.profiles.{profile}.include_layers"
+                )
+            }
         if exc is not None:
-            exclude = {str(x) for x in _require_optional_list(exc, where=f"manifest.rocs.profiles.{profile}.exclude_layers")}
+            exclude = {
+                str(x)
+                for x in _require_optional_list(
+                    exc, where=f"manifest.rocs.profiles.{profile}.exclude_layers"
+                )
+            }
 
     if only is not None and only not in ("path", "ref"):
         raise RocsCliError(kind="usage", message="--only must be path|ref")
 
-    declared_layer_names = {str(cfg.get("name") or "") for cfg in layer_cfgs if str(cfg.get("name") or "")}
+    declared_layer_names = {
+        str(cfg.get("name") or "") for cfg in layer_cfgs if str(cfg.get("name") or "")
+    }
 
     layers: list[LayerSpec] = []
-    resolution_notes: dict[str, dict] = {}
-    ws_root = Path(workspace_root).expanduser().resolve() if workspace_root else workspace_root_from_env()
+    resolution_notes: dict[str, dict[str, Any]] = {}
+    ws_root = (
+        Path(workspace_root).expanduser().resolve() if workspace_root else workspace_root_from_env()
+    )
     ws_mode = (workspace_ref_mode or workspace_ref_mode_from_env() or "strict").strip().lower()
     if ws_mode not in ("strict", "loose"):
         raise RocsCliError(kind="usage", message="--workspace-ref-mode must be strict|loose")
@@ -479,5 +464,10 @@ def resolve_layers(
             details=details,
         )
 
-    meta = {"manifest": manifest, "profile": profile, "profile_def": profile_def, "resolution_notes": resolution_notes}
+    meta = {
+        "manifest": manifest,
+        "profile": profile,
+        "profile_def": profile_def,
+        "resolution_notes": resolution_notes,
+    }
     return layers, meta

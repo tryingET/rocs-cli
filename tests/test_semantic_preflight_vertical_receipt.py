@@ -29,7 +29,9 @@ class SemanticPreflightVerticalReceiptTests(unittest.TestCase):
                 "sibling_runner_discovery": False,
             },
         )
-        self.assertEqual(set(payload["implementation"]), {"rocs_cli", "pi_host", "pi_ontology_workflows"})
+        self.assertEqual(
+            set(payload["implementation"]), {"rocs_cli", "pi_host", "pi_ontology_workflows"}
+        )
         for commit in payload["implementation"].values():
             self.assertRegex(commit, COMMIT)
         self.assertEqual(
@@ -58,8 +60,8 @@ class SemanticPreflightVerticalReceiptTests(unittest.TestCase):
     def test_proof_script_keeps_production_adoption_closed(self) -> None:
         source = PROOF.read_text(encoding="utf-8")
         self.assertIn('mode: "tui"', source)
-        self.assertIn('adopted_runtime: false', source)
-        self.assertIn('assert.equal(process.env.PYTHONPATH, undefined', source)
+        self.assertIn("adopted_runtime: false", source)
+        self.assertIn("assert.equal(process.env.PYTHONPATH, undefined", source)
         self.assertNotIn("PI_ONTOLOGY_ROCS_BIN =", source)
         self.assertNotIn("ROCS_BIN =", source)
 

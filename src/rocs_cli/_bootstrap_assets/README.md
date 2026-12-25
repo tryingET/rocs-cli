@@ -11,7 +11,7 @@ This file is packaged as an immutable bootstrap seed. `rocs bootstrap` publishes
 hash-complete consumer artifact under `tools/rocs-cli/` and records every runtime
 file in `VENDORED_HASHES.json`.
 
-Generated wrappers use isolated system Python (`python3 -I -S -B`) and import the
+Generated wrappers use isolated system Python 3.14 or newer (`python3 -I -S -B`) and import the
 captured `rocs_cli.__main__` directly. The artifact does not discover a source
 checkout, use ambient `PYTHONPATH`, require `uv`, fetch dependencies, or contact a
 remote service.

@@ -18,7 +18,8 @@ from rocs_cli.cli_support import (
 )
 from rocs_cli.errors import RocsCliError
 from rocs_cli.id_index import build_id_index
-from rocs_cli.layers import dist_dir, repo_root as _repo_root
+from rocs_cli.layers import dist_dir
+from rocs_cli.layers import repo_root as _repo_root
 from rocs_cli.managed_surface import (
     clear_managed_output_root,
     ensure_managed_output_file,
@@ -29,13 +30,12 @@ from rocs_cli.rulesets import behavior_for_ruleset, effective_ruleset
 from rocs_cli.validate import validate_repo_structure
 from rocs_cli.validation_service import _schema_validation_result
 
+
 def cmd_resolve(args: argparse.Namespace) -> int:
     view = _load_view(args, load_docs=False)
     repo = view.repo
-    profile_name = (
-        view.meta.get("profile") if isinstance(view.meta, dict) and isinstance(view.meta.get("profile"), str) else None
-    )
-    resolution_notes = view.meta.get("resolution_notes") if isinstance(view.meta, dict) else None
+    profile_name = view.meta.get("profile") if isinstance(view.meta.get("profile"), str) else None
+    resolution_notes = view.meta.get("resolution_notes")
     layer_entries: list[dict[str, object]] = []
     for layer_spec in view.layers:
         entry: dict[str, object] = {
@@ -53,7 +53,11 @@ def cmd_resolve(args: argparse.Namespace) -> int:
         if layer_entry.get("details") is None:
             layer_entry.pop("details", None)
 
-    payload: dict[str, object] = {"repo": str(repo), "profile": profile_name, "layers": layer_entries}
+    payload: dict[str, object] = {
+        "repo": str(repo),
+        "profile": profile_name,
+        "layers": layer_entries,
+    }
     if args.write_dist:
         _write_resolve_artifact(repo, layers=view.layers, profile=profile_name)
     if args.json:
@@ -73,21 +77,19 @@ def cmd_resolve(args: argparse.Namespace) -> int:
                     ws_obj = details_map.get("workspace")
                     if isinstance(ws_obj, dict):
                         ws = cast(dict[str, object], ws_obj)
-                        if ws.get("present"):
-                            if not ws.get("used") and ws.get("reason"):
-                                extra += f"; workspace={ws.get('reason')}"
+                        if ws.get("present") and not ws.get("used") and ws.get("reason"):
+                            extra += f"; workspace={ws.get('reason')}"
                 get_console().print(f"- layer {name}: {origin} ({extra})")
             else:
                 get_console().print(f"- layer {name}: {origin}")
     return 0
 
+
 def cmd_summary(args: argparse.Namespace) -> int:
     view = _load_view(args)
     repo = view.repo
-    profile_name = (
-        view.meta.get("profile") if isinstance(view.meta, dict) and isinstance(view.meta.get("profile"), str) else None
-    )
-    resolution_notes = view.meta.get("resolution_notes") if isinstance(view.meta, dict) else None
+    profile_name = view.meta.get("profile") if isinstance(view.meta.get("profile"), str) else None
+    resolution_notes = view.meta.get("resolution_notes")
     layer_entries: list[dict[str, object]] = []
     for layer_spec in view.layers:
         entry: dict[str, object] = {
@@ -116,7 +118,9 @@ def cmd_summary(args: argparse.Namespace) -> int:
     if not args.json:
         get_console().print(f"repo: {repo}")
         get_console().print(f"profile: {profile_name}")
-        get_console().print(f"counts: concepts={len(view.concepts)} relations={len(view.relations)}")
+        get_console().print(
+            f"counts: concepts={len(view.concepts)} relations={len(view.relations)}"
+        )
         for layer_entry in layer_entries:
             name = str(layer_entry.get("name") or "")
             origin = str(layer_entry.get("origin") or "")
@@ -129,15 +133,15 @@ def cmd_summary(args: argparse.Namespace) -> int:
                     ws_obj = details_map.get("workspace")
                     if isinstance(ws_obj, dict):
                         ws = cast(dict[str, object], ws_obj)
-                        if ws.get("present"):
-                            if not ws.get("used") and ws.get("reason"):
-                                extra += f"; workspace={ws.get('reason')}"
+                        if ws.get("present") and not ws.get("used") and ws.get("reason"):
+                            extra += f"; workspace={ws.get('reason')}"
                 get_console().print(f"- layer {name}: {origin} ({extra})")
             else:
                 get_console().print(f"- layer {name}: {origin}")
     else:
         get_console().print_json(json.dumps(payload))
     return 0
+
 
 def cmd_validate(args: argparse.Namespace) -> int:
     repo = _repo_root(args.repo)
@@ -158,7 +162,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
         if args.json:
             get_console().print_json(
                 json.dumps(
-                    {"ok": False, "findings": _findings_to_json(findings), "budget": {"budget": None, "units": None}}
+                    {
+                        "ok": False,
+                        "findings": _findings_to_json(findings),
+                        "budget": {"budget": None, "units": None},
+                    }
                 )
             )
         else:
@@ -179,11 +187,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
             error=e,
         )
         raise
-    profile_name = (
-        view.meta.get("profile") if isinstance(view.meta, dict) and isinstance(view.meta.get("profile"), str) else None
+    profile_name = view.meta.get("profile") if isinstance(view.meta.get("profile"), str) else None
+    profile_def = view.meta.get("profile_def")
+    ruleset_name = effective_ruleset(
+        cli_ruleset=getattr(args, "ruleset", None), profile_def=profile_def
     )
-    profile_def = view.meta.get("profile_def") if isinstance(view.meta, dict) else None
-    ruleset_name = effective_ruleset(cli_ruleset=getattr(args, "ruleset", None), profile_def=profile_def)
     ruleset_behavior = behavior_for_ruleset(ruleset_name)
     strict_placeholders = bool(args.strict_placeholders or ruleset_behavior.strict_placeholders)
 
@@ -209,7 +217,9 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if findings:
         if args.json:
             get_console().print_json(
-                json.dumps({"ok": False, "findings": _findings_to_json(findings), "budget": budget_payload})
+                json.dumps(
+                    {"ok": False, "findings": _findings_to_json(findings), "budget": budget_payload}
+                )
             )
         else:
             get_console().print("[red]rocs validate: FAIL[/red]")
@@ -224,6 +234,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
     else:
         get_console().print("[green]rocs validate: OK[/green]")
     return 0
+
 
 def cmd_build(args: argparse.Namespace) -> int:
     repo = _repo_root(args.repo)
@@ -248,10 +259,8 @@ def cmd_build(args: argparse.Namespace) -> int:
             error=e,
         )
         raise
-    profile_name = (
-        view.meta.get("profile") if isinstance(view.meta, dict) and isinstance(view.meta.get("profile"), str) else None
-    )
-    profile_def = view.meta.get("profile_def") if isinstance(view.meta, dict) else None
+    profile_name = view.meta.get("profile") if isinstance(view.meta.get("profile"), str) else None
+    profile_def = view.meta.get("profile_def")
     ruleset_name = effective_ruleset(cli_ruleset=None, profile_def=profile_def)
     strict_placeholders = behavior_for_ruleset(ruleset_name).strict_placeholders
     findings, _budget_payload = _schema_validation_result(
@@ -271,7 +280,9 @@ def cmd_build(args: argparse.Namespace) -> int:
             result=_finding_summary(findings),
         )
         if args.json:
-            get_console().print_json(json.dumps({"ok": False, "findings": _findings_to_json(findings)}))
+            get_console().print_json(
+                json.dumps({"ok": False, "findings": _findings_to_json(findings)})
+            )
         else:
             get_console().print("[red]rocs build: FAIL[/red]")
             _print_findings(findings)
@@ -281,18 +292,31 @@ def cmd_build(args: argparse.Namespace) -> int:
     payload = {
         "schema_version": 2,
         "profile": profile_name,
-        "layers": [{"name": layer_spec.name, "origin": layer_spec.origin} for layer_spec in view.layers],
+        "layers": [
+            {"name": layer_spec.name, "origin": layer_spec.origin} for layer_spec in view.layers
+        ],
         "counts": {"concepts": len(view.concepts), "relations": len(view.relations)},
         "concept_ids": sorted(view.concepts.keys()),
         "relation_ids": sorted(view.relations.keys()),
     }
-    summary_out = ensure_managed_output_file(repo, dist / "summary.json", label="build summary artifact")
-    write_managed_output_text(repo, summary_out, json.dumps(payload, indent=2, sort_keys=True) + "\n")
-    id_index_out = ensure_managed_output_file(repo, dist / "id_index.json", label="build id-index artifact")
+    summary_out = ensure_managed_output_file(
+        repo, dist / "summary.json", label="build summary artifact"
+    )
+    write_managed_output_text(
+        repo, summary_out, json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    )
+    id_index_out = ensure_managed_output_file(
+        repo, dist / "id_index.json", label="build id-index artifact"
+    )
     write_managed_output_text(
         repo,
         id_index_out,
-        json.dumps(build_id_index(concepts=view.concepts, relations=view.relations), indent=2, sort_keys=True) + "\n",
+        json.dumps(
+            build_id_index(concepts=view.concepts, relations=view.relations),
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
     )
     conformance = view.source_conformance("build", complete_success=True)
     authority_receipt_out = _write_authority_receipt_if_possible(
@@ -324,7 +348,11 @@ def cmd_build(args: argparse.Namespace) -> int:
                         "files": files,
                     },
                     "counts": payload.get("counts"),
-                    **({"source_contract_conformance": conformance} if conformance is not None else {}),
+                    **(
+                        {"source_contract_conformance": conformance}
+                        if conformance is not None
+                        else {}
+                    ),
                 }
             )
         )

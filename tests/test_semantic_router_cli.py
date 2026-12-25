@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
 
 from rocs_cli.cli import build_parser
 from rocs_cli.semantic_router_protocol import jcs_bytes, object_digest, route_capabilities
@@ -103,12 +104,11 @@ class _RouteFixture:
             ["/usr/bin/git", *args],
             cwd=self.owner_root,
             env=GIT_ENV,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             check=True,
         ).stdout
 
-    def _write_policy(self) -> dict:
+    def _write_policy(self) -> dict[str, Any]:
         valid = json.loads(GOLDEN.read_text("utf-8"))["valid"]
         request = deepcopy(valid["request"])
         policy = deepcopy(valid["policy"])
@@ -217,8 +217,7 @@ class _RouteFixture:
             cwd=ROOT,
             env=env or self.env(),
             input=jcs_bytes(self.request) if stdin is None else stdin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             check=False,
         )
 
@@ -255,7 +254,9 @@ class SemanticRouterCliTests(unittest.TestCase):
             discovery_caps = fixture.run(["discover-capabilities", "--json"], stdin=b"")
             self.assertEqual(route_caps.returncode, 0, route_caps.stderr.decode())
             self.assertEqual(json.loads(route_caps.stdout), route_capabilities())
-            colored = fixture.run(["route-capabilities", "--json"], stdin=b"", env=fixture.env(FORCE_COLOR="1"))
+            colored = fixture.run(
+                ["route-capabilities", "--json"], stdin=b"", env=fixture.env(FORCE_COLOR="1")
+            )
             self.assertEqual(colored.stdout, route_caps.stdout)
             self.assertEqual(json.loads(colored.stdout), route_capabilities())
             self.assertEqual(
@@ -275,6 +276,7 @@ class SemanticRouterCliTests(unittest.TestCase):
     def test_route_parser_has_only_the_exact_required_automatic_flags(self) -> None:
         parser = build_parser()
         sub = next(action for action in parser._actions if action.dest == "cmd")
+        assert isinstance(sub.choices, dict)
         route_parser = sub.choices["route"]
         actions = {
             action.option_strings[0]: action
@@ -304,11 +306,13 @@ class SemanticRouterCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             fixture = _RouteFixture(Path(temporary))
             variants = []
-            variants.extend([
-                ["--index-cache-debug", *fixture.args()],
-                [*fixture.args(), "--repo", str(fixture.repo)],
-                [*fixture.args(), "--json"],
-            ])
+            variants.extend(
+                [
+                    ["--index-cache-debug", *fixture.args()],
+                    [*fixture.args(), "--repo", str(fixture.repo)],
+                    [*fixture.args(), "--json"],
+                ]
+            )
             for forbidden in (
                 ["--request-file", str(fixture.base / "request.json")],
                 ["--resolve-refs"],
@@ -325,7 +329,10 @@ class SemanticRouterCliTests(unittest.TestCase):
             ):
                 args = fixture.args()
                 index = args.index(required)
-                del args[index : index + (1 if required.startswith("--no-") or required == "--json" else 2)]
+                del args[
+                    index : index
+                    + (1 if required.startswith("--no-") or required == "--json" else 2)
+                ]
                 variants.append(args)
             request_file = fixture.base / "request.json"
             _write(request_file, jcs_bytes(fixture.request))
@@ -359,7 +366,9 @@ class SemanticRouterCliTests(unittest.TestCase):
             args[args.index("--policy-owner-repo-root") + 1] = str(fixture.base / secret)
             failed = fixture.run(args)
             failed_debug = fixture.run(["--debug", *args])
-            self.assertEqual((failed.stdout, failed.stderr), (failed_debug.stdout, failed_debug.stderr))
+            self.assertEqual(
+                (failed.stdout, failed.stderr), (failed_debug.stdout, failed_debug.stderr)
+            )
             self.assertEqual(failed.stderr, b"")
             self.assertEqual(json.loads(failed.stdout)["error"]["kind"], "invalid_policy")
             self.assertNotIn(secret.encode(), failed.stdout + failed.stderr)
@@ -369,7 +378,8 @@ class SemanticRouterCliTests(unittest.TestCase):
             fixture = _RouteFixture(Path(temporary))
             source = fixture.repo / "ontology/src"
             target = fixture.repo / "ontology/synthetic-external"
-            os.rename(source, target); source.symlink_to(target, target_is_directory=True)
+            os.rename(source, target)
+            source.symlink_to(target, target_is_directory=True)
             failed = fixture.run()
             self.assertEqual(failed.returncode, 1)
             self.assertEqual(json.loads(failed.stdout)["error"]["kind"], "invalid_ontology")

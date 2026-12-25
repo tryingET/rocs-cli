@@ -37,7 +37,7 @@ AK is the live direction, task, decision, and evidence authority. This handoff i
 ## Validation
 
 ```bash
-./scripts/ci/full.sh   # full suite under pinned Python 3.12 + pinned Node (scripts/ensure-node.sh)
+./scripts/ci/full.sh   # full suite under uv 0.12.17, Python 3.14 + pinned Node (scripts/ensure-node.sh)
 node ~/ai-society/core/agent-scripts/scripts/docs-list.mjs --docs . --strict
 ak direction check --repo . --machine
 git diff --check

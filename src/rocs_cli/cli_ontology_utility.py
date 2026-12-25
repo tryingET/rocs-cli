@@ -21,7 +21,8 @@ from rocs_cli.errors import RocsCliError
 from rocs_cli.graph import build_edges, collapse_nodes, compute_layout, write_graph
 from rocs_cli.hollow import hollow_layer_findings
 from rocs_cli.inverses import check_inverses
-from rocs_cli.layers import parse_ref_locator, repo_root as _repo_root, resolve_layers, resolve_ref_repo_root
+from rocs_cli.layers import parse_ref_locator, resolve_layers, resolve_ref_repo_root
+from rocs_cli.layers import repo_root as _repo_root
 from rocs_cli.lint import lint_docs
 from rocs_cli.managed_surface import ensure_managed_output_file, write_managed_output_text
 from rocs_cli.model import collect_docs
@@ -30,6 +31,7 @@ from rocs_cli.pack import build_pack, pack_config_from_profile
 from rocs_cli.rules import RULES
 from rocs_cli.rulesets import behavior_for_ruleset, effective_ruleset
 from rocs_cli.vendored import verify_vendored_hashes
+
 
 def cmd_rules(args: argparse.Namespace) -> int:
     rules = sorted(RULES.values(), key=lambda r: r.rule_id)
@@ -49,6 +51,7 @@ def cmd_rules(args: argparse.Namespace) -> int:
     for r in rules:
         get_console().print(f"{r.rule_id} {r.default_severity} {r.summary}")
     return 0
+
 
 def cmd_explain(args: argparse.Namespace) -> int:
     rule_id = str(args.rule_id)
@@ -73,19 +76,22 @@ def cmd_explain(args: argparse.Namespace) -> int:
     get_console().print(f"- add to `ont.lint_ignore`: {r.rule_id!r}")
     return 0
 
+
 def cmd_pack(args: argparse.Namespace) -> int:
     view = _load_view(args)
     cid = args.ont_id
     doc = view.concepts.get(cid) or view.relations.get(cid)
     if not doc:
-        raise RocsCliError(kind="not_found", message=f"unknown ont_id: {cid}", exit_code=2, details={"ont_id": cid})
+        raise RocsCliError(
+            kind="not_found", message=f"unknown ont_id: {cid}", exit_code=2, details={"ont_id": cid}
+        )
 
     rel_types: set[str] | None = None
     if args.rel_types:
         rel_types = {x.strip() for x in args.rel_types.split(",") if x.strip()}
 
     cfg = pack_config_from_profile(
-        profile_def=view.meta.get("profile_def") if isinstance(view.meta, dict) else None,
+        profile_def=view.meta.get("profile_def"),
         overrides={
             "max_depth": args.depth,
             "rel_types": rel_types,
@@ -95,7 +101,9 @@ def cmd_pack(args: argparse.Namespace) -> int:
         },
     )
 
-    packed, pack_meta = build_pack(concepts=view.concepts, relations=view.relations, root_id=cid, config=cfg)
+    packed, pack_meta = build_pack(
+        concepts=view.concepts, relations=view.relations, root_id=cid, config=cfg
+    )
     if args.json:
         payload: dict[str, object] = {
             "repo": str(view.repo),
@@ -118,10 +126,13 @@ def cmd_pack(args: argparse.Namespace) -> int:
         get_console().print(d.text)
     return 0
 
+
 def cmd_lint(args: argparse.Namespace) -> int:
     view = _load_view(args)
-    profile_def = view.meta.get("profile_def") if isinstance(view.meta, dict) else None
-    ruleset_name = effective_ruleset(cli_ruleset=getattr(args, "ruleset", None), profile_def=profile_def)
+    profile_def = view.meta.get("profile_def")
+    ruleset_name = effective_ruleset(
+        cli_ruleset=getattr(args, "ruleset", None), profile_def=profile_def
+    )
     ruleset_behavior = behavior_for_ruleset(ruleset_name)
     strict_placeholders = bool(args.strict_placeholders or ruleset_behavior.strict_placeholders)
     fail_on_warn = bool(args.fail_on_warn or ruleset_behavior.fail_on_warn)
@@ -153,6 +164,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
         return 1
     return 0
 
+
 def cmd_check_inverses(args: argparse.Namespace) -> int:
     view = _load_view(args)
     findings = check_inverses(view.relations, fix=args.fix)
@@ -173,6 +185,7 @@ def cmd_check_inverses(args: argparse.Namespace) -> int:
         return 1
     return 0
 
+
 def cmd_graph(args: argparse.Namespace) -> int:
     view = _load_view(args)
     rel_filter: set[str] | None = None
@@ -181,7 +194,9 @@ def cmd_graph(args: argparse.Namespace) -> int:
     if args.relation:
         rel_filter = {args.relation}
     edges = build_edges(view.concepts, rel_filter=rel_filter)
-    nodes = sorted(set(view.concepts.keys()) | {edge.src for edge in edges} | {edge.dst for edge in edges})
+    nodes = sorted(
+        set(view.concepts.keys()) | {edge.src for edge in edges} | {edge.dst for edge in edges}
+    )
     if args.collapse_prefix:
         nodes, edges = collapse_nodes(nodes, edges, prefixes=args.collapse_prefix.split(","))
     layout = compute_layout(nodes, edges, layout=args.layout)
@@ -194,9 +209,13 @@ def cmd_graph(args: argparse.Namespace) -> int:
         elif args.format == "dot":
             out = ensure_managed_output_file(view.repo, dist / "graph.dot", label="graph artifact")
         elif args.format == "excalidraw-cli-json":
-            out = ensure_managed_output_file(view.repo, dist / "graph.excalidraw-cli.json", label="graph artifact")
+            out = ensure_managed_output_file(
+                view.repo, dist / "graph.excalidraw-cli.json", label="graph artifact"
+            )
         else:
-            out = ensure_managed_output_file(view.repo, dist / "graph.excalidraw.json", label="graph artifact")
+            out = ensure_managed_output_file(
+                view.repo, dist / "graph.excalidraw.json", label="graph artifact"
+            )
     direction = "LR" if args.layout == "dag" else "TB"
     fmt = "json" if args.json else args.format
     if args.out or not (os.environ.get("ROCS_OUTPUT_ROOT") or "").strip():
@@ -204,7 +223,9 @@ def cmd_graph(args: argparse.Namespace) -> int:
     else:
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as temporary:
             staged = Path(temporary) / out.name
-            write_graph(staged, fmt=fmt, nodes=nodes, edges=edges, layout=layout, direction=direction)
+            write_graph(
+                staged, fmt=fmt, nodes=nodes, edges=edges, layout=layout, direction=direction
+            )
             write_managed_output_text(view.repo, out, staged.read_text("utf-8"))
     if args.json:
         payload: dict[str, object] = {"ok": True, "out": str(out), "format": fmt}
@@ -215,6 +236,7 @@ def cmd_graph(args: argparse.Namespace) -> int:
     else:
         get_console().print(f"[green]wrote[/green] {out}")
     return 0
+
 
 def cmd_cache(args: argparse.Namespace) -> int:
     if args.subcmd == "dir":
@@ -235,6 +257,7 @@ def cmd_cache(args: argparse.Namespace) -> int:
         return 0
     raise SystemExit(f"unknown cache subcmd: {args.subcmd}")
 
+
 def cmd_vendored_check(args: argparse.Namespace) -> int:
     vendored_dir = Path(args.vendored_dir).resolve()
     ok, lines = verify_vendored_hashes(vendored_dir)
@@ -247,6 +270,7 @@ def cmd_vendored_check(args: argparse.Namespace) -> int:
     if len(lines) > 200:
         get_console().print(f"... ({len(lines) - 200} more)")
     return 1
+
 
 def cmd_normalize(args: argparse.Namespace) -> int:
     repo = _repo_root(args.repo)
@@ -283,6 +307,7 @@ def cmd_normalize(args: argparse.Namespace) -> int:
         get_console().print("[green]rocs normalize: OK[/green]")
     return 0
 
+
 def cmd_diff(args: argparse.Namespace) -> int:
     repo = _repo_root(args.repo)
     _maybe_load_env_file(getattr(args, "env_file", None), repo_root=repo)
@@ -303,11 +328,19 @@ def cmd_diff(args: argparse.Namespace) -> int:
     cur_view = _load_view(args)
     base_view = _load_view(args, repo=base_repo)
 
-    cur_edges = {f"{e.src}|{e.rel}|{e.dst}" for e in build_edges(cur_view.concepts, rel_filter=None)}
-    base_edges = {f"{e.src}|{e.rel}|{e.dst}" for e in build_edges(base_view.concepts, rel_filter=None)}
+    cur_edges = {
+        f"{e.src}|{e.rel}|{e.dst}" for e in build_edges(cur_view.concepts, rel_filter=None)
+    }
+    base_edges = {
+        f"{e.src}|{e.rel}|{e.dst}" for e in build_edges(base_view.concepts, rel_filter=None)
+    }
 
-    removed_concepts, added_concepts = _diff_sets(set(base_view.concepts.keys()), set(cur_view.concepts.keys()))
-    removed_relations, added_relations = _diff_sets(set(base_view.relations.keys()), set(cur_view.relations.keys()))
+    removed_concepts, added_concepts = _diff_sets(
+        set(base_view.concepts.keys()), set(cur_view.concepts.keys())
+    )
+    removed_relations, added_relations = _diff_sets(
+        set(base_view.relations.keys()), set(cur_view.relations.keys())
+    )
     removed_edges, added_edges = _diff_sets(base_edges, cur_edges)
 
     breaking = {
@@ -321,7 +354,7 @@ def cmd_diff(args: argparse.Namespace) -> int:
         "version": __version__,
         "repo": str(repo),
         "profile": cur_view.meta.get("profile")
-        if isinstance(cur_view.meta, dict) and isinstance(cur_view.meta.get("profile"), str)
+        if isinstance(cur_view.meta.get("profile"), str)
         else None,
         "baseline": baseline,
         "baseline_repo": str(base_repo),

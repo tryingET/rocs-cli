@@ -14,11 +14,10 @@ from rocs_cli.fcos_gate import (
     hook_contract_evidence,
     wrapper_workspace_contract_evidence,
 )
-from rocs_cli.fleet_policy import CAPABILITY_KEYS
+from rocs_cli.fleet_policy import CAPABILITY_KEYS as CAPABILITY_KEYS
 from rocs_cli.fleet_preflight import FileProbe, probe_managed_candidates
 from rocs_cli.managed_surface import strip_hash_comments, yaml_scalar_strings
 from rocs_cli.vendored import verify_vendored_hashes
-
 
 MANIFEST_CANDIDATES: tuple[str, ...] = (
     "ontology/manifest.yaml",
@@ -38,7 +37,9 @@ MANIFEST_CANDIDATES: tuple[str, ...] = (
 LOCATOR_RE = re.compile(r"<(?P<kind>repo|gitlab):[^>]+>")
 
 
-def _probe_paths(base: Path, candidates: tuple[str, ...], *, label: str, load_text: bool = False) -> list[FileProbe]:
+def _probe_paths(
+    base: Path, candidates: tuple[str, ...], *, label: str, load_text: bool = False
+) -> list[FileProbe]:
     return probe_managed_candidates(base, candidates, label=label, load_text=load_text)
 
 
@@ -54,7 +55,9 @@ def _blocked_hits(probes: list[FileProbe]) -> list[dict[str, str]]:
     ]
 
 
-def _manifest_contract_status(manifest_probes: list[FileProbe]) -> tuple[bool, dict[str, Any], bool]:
+def _manifest_contract_status(
+    manifest_probes: list[FileProbe],
+) -> tuple[bool, dict[str, Any], bool]:
     valid_probes = [probe for probe in manifest_probes if probe.valid]
     blocked_hits = _blocked_hits(manifest_probes)
     if not valid_probes:
@@ -124,7 +127,9 @@ def _wrapper_workspace_contract(wrapper_probes: list[FileProbe]) -> tuple[bool, 
         contract = wrapper_workspace_contract_evidence(probe.text or "")
         wrapper_contract_lines.append({"path": probe.relpath, "lines": contract["lines"]})
         workspace_root_present = workspace_root_present or bool(contract["workspace_root_present"])
-        workspace_ref_mode_present = workspace_ref_mode_present or bool(contract["workspace_ref_mode_present"])
+        workspace_ref_mode_present = workspace_ref_mode_present or bool(
+            contract["workspace_ref_mode_present"]
+        )
 
     ok = workspace_root_present and workspace_ref_mode_present
     evidence: dict[str, Any] = {
@@ -139,11 +144,21 @@ def _wrapper_workspace_contract(wrapper_probes: list[FileProbe]) -> tuple[bool, 
     return ok, evidence
 
 
-def _hook_contract_status(base: Path, *, requires_workspace_contract: bool) -> tuple[bool, dict[str, Any]]:
-    hook_probes = _probe_paths(base, FCOS_GATE_HOOK_CANDIDATES, label="ROCS gate hook", load_text=True)
-    hook_template_probes = _probe_paths(base, FCOS_GATE_HOOK_TEMPLATE_CANDIDATES, label="ROCS gate hook template")
-    wrapper_probes = _probe_paths(base, FCOS_CI_WRAPPER_CANDIDATES, label="ROCS CI wrapper", load_text=True)
-    wrapper_template_probes = _probe_paths(base, FCOS_CI_WRAPPER_TEMPLATE_CANDIDATES, label="ROCS CI wrapper template")
+def _hook_contract_status(
+    base: Path, *, requires_workspace_contract: bool
+) -> tuple[bool, dict[str, Any]]:
+    hook_probes = _probe_paths(
+        base, FCOS_GATE_HOOK_CANDIDATES, label="ROCS gate hook", load_text=True
+    )
+    hook_template_probes = _probe_paths(
+        base, FCOS_GATE_HOOK_TEMPLATE_CANDIDATES, label="ROCS gate hook template"
+    )
+    wrapper_probes = _probe_paths(
+        base, FCOS_CI_WRAPPER_CANDIDATES, label="ROCS CI wrapper", load_text=True
+    )
+    wrapper_template_probes = _probe_paths(
+        base, FCOS_CI_WRAPPER_TEMPLATE_CANDIDATES, label="ROCS CI wrapper template"
+    )
     legacy_gate_probes = _probe_paths(base, LEGACY_FCOS_GATE_CANDIDATES, label="legacy ROCS gate")
     wrapper_call_present = False
     profile_contract_present = False
@@ -180,7 +195,9 @@ def _hook_contract_status(base: Path, *, requires_workspace_contract: bool) -> t
 
     hook_hits = _valid_hits(hook_probes)
     wrapper_hits = _valid_hits(wrapper_probes)
-    ok = bool(hook_hits) and bool(wrapper_hits) and wrapper_call_present and profile_contract_present
+    ok = (
+        bool(hook_hits) and bool(wrapper_hits) and wrapper_call_present and profile_contract_present
+    )
     if hook_exec_required:
         ok = ok and hook_exec_present
     if requires_workspace_contract:
@@ -235,13 +252,19 @@ def _detect_capabilities(resolved_path: Path) -> tuple[dict[str, bool], dict[str
         if not vendored_probe.valid:
             vendored_reason = str(vendored_probe.blocker or "invalid")
         else:
-            rocs_cli_vendored, integrity_lines = verify_vendored_hashes(resolved_path / "tools" / "rocs-cli")
-            vendored_reason = "ok" if rocs_cli_vendored else "integrity_failed: " + "; ".join(integrity_lines)
+            rocs_cli_vendored, integrity_lines = verify_vendored_hashes(
+                resolved_path / "tools" / "rocs-cli"
+            )
+            vendored_reason = (
+                "ok" if rocs_cli_vendored else "integrity_failed: " + "; ".join(integrity_lines)
+            )
 
-    manifest_probes = _probe_paths(resolved_path, MANIFEST_CANDIDATES, label="ontology manifest", load_text=True)
+    manifest_probes = _probe_paths(
+        resolved_path, MANIFEST_CANDIDATES, label="ontology manifest", load_text=True
+    )
     manifest_hits = _valid_hits(manifest_probes)
-    manifest_contract_ok, manifest_contract_evidence, requires_workspace_contract = _manifest_contract_status(
-        manifest_probes
+    manifest_contract_ok, manifest_contract_evidence, requires_workspace_contract = (
+        _manifest_contract_status(manifest_probes)
     )
     hook_contract_ok, hook_contract_evidence = _hook_contract_status(
         resolved_path,

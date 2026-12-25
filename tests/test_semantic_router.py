@@ -6,6 +6,7 @@ import unittest
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from rocs_cli import semantic_router as router_module
@@ -14,6 +15,8 @@ from rocs_cli.semantic_protocol import (
     ProtocolError,
     document_digest,
     jcs_bytes,
+)
+from rocs_cli.semantic_protocol import (
     object_digest as discovery_digest,
 )
 from rocs_cli.semantic_router import ROUTE_ALGORITHM, route
@@ -34,22 +37,20 @@ DIGEST_A = "sha256:" + "a" * 64
 DIGEST_B = "sha256:" + "b" * 64
 
 
-def _clause(clause_id: str, *groups: tuple[str, list[tuple[str, str]]]) -> dict:
+def _clause(clause_id: str, *groups: tuple[str, list[tuple[str, str]]]) -> dict[str, Any]:
     return {
         "clause_id": clause_id,
         "all_of": [
             {
                 "group_id": group_id,
-                "any_of": [
-                    {"kind": kind, "value": value} for kind, value in alternatives
-                ],
+                "any_of": [{"kind": kind, "value": value} for kind, value in alternatives],
             }
             for group_id, alternatives in groups
         ],
     }
 
 
-def _all_clauses(policy: dict):
+def _all_clauses(policy: dict[str, Any]):
     for key in ("admit_any", "exclude_any"):
         yield from policy["domain"][key]
     for concept in policy["concepts"]:
@@ -60,7 +61,7 @@ def _all_clauses(policy: dict):
             yield from joint[key]
 
 
-def _canonicalize_policy(policy: dict) -> None:
+def _canonicalize_policy(policy: dict[str, Any]) -> None:
     policy["concepts"].sort(key=lambda item: item["ont_id"].encode())
     policy["joint_routes"].sort(key=lambda item: item["joint_route_id"].encode())
     for joint in policy["joint_routes"]:
@@ -81,7 +82,7 @@ def _canonicalize_policy(policy: dict) -> None:
                     )
 
 
-def _sync(policy: dict, provenance: dict, request: dict) -> None:
+def _sync(policy: dict[str, Any], provenance: dict[str, Any], request: dict[str, Any]) -> None:
     """Rebuild exact synthetic provenance after a test policy mutation."""
     _canonicalize_policy(policy)
     authority = policy["authority"]
@@ -94,7 +95,7 @@ def _sync(policy: dict, provenance: dict, request: dict) -> None:
             "policy_source_content_digest": authority["source_content_digest"],
         }
     )
-    records = []
+    records: list[dict[str, Any]] = []
     for clause in _all_clauses(policy):
         for group in clause["all_of"]:
             for alternative in group["any_of"]:
@@ -125,20 +126,14 @@ def _sync(policy: dict, provenance: dict, request: dict) -> None:
         )
     )
     provenance["records"] = records
-    provenance["provenance_manifest_digest"] = object_digest(
-        "provenance_manifest", provenance
-    )
-    policy["provenance_manifest_digest"] = provenance[
-        "provenance_manifest_digest"
-    ]
+    provenance["provenance_manifest_digest"] = object_digest("provenance_manifest", provenance)
+    policy["provenance_manifest_digest"] = provenance["provenance_manifest_digest"]
     policy["routing_policy_digest"] = object_digest("routing_policy", policy)
-    request["expected_provenance_manifest_digest"] = provenance[
-        "provenance_manifest_digest"
-    ]
+    request["expected_provenance_manifest_digest"] = provenance["provenance_manifest_digest"]
     request["expected_routing_policy_digest"] = policy["routing_policy_digest"]
 
 
-def _fresh() -> tuple[dict, dict, dict]:
+def _fresh() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     valid = json.loads(GOLDEN.read_text("utf-8"))["valid"]
     request = deepcopy(valid["request"])
     policy = deepcopy(valid["policy"])
@@ -179,7 +174,7 @@ def _corpus(*extra: DiscoveryDocument) -> CapturedCorpus:
         _document("synthetic.Beta"),
         *extra,
     )
-    entries = [
+    entries: list[dict[str, Any]] = [
         {
             "logical_path": document.logical_path,
             "layer": "synthetic",
@@ -205,18 +200,19 @@ def _corpus(*extra: DiscoveryDocument) -> CapturedCorpus:
         "resolved_refs": [],
         "entries": entries,
     }
-    snapshot["corpus_snapshot_digest"] = discovery_digest(
-        "corpus_snapshot", snapshot
-    )
+    snapshot["corpus_snapshot_digest"] = discovery_digest("corpus_snapshot", snapshot)
     return CapturedCorpus(jcs_bytes(snapshot), tuple(documents))
 
 
-def _identity() -> dict:
+def _identity() -> dict[str, Any]:
     return development_tool_identity(manifest_digest=DIGEST_A)
 
 
 def _execute(
-    request: dict, policy: dict, provenance: dict, corpus: CapturedCorpus | None = None
+    request: dict[str, Any],
+    policy: dict[str, Any],
+    provenance: dict[str, Any],
+    corpus: CapturedCorpus | None = None,
 ):
     return route(
         corpus or _corpus(),
@@ -230,9 +226,9 @@ def _execute(
 def _assert_kind(
     testcase: unittest.TestCase,
     kind: str,
-    request: dict,
-    policy: dict,
-    provenance: dict,
+    request: dict[str, Any],
+    policy: dict[str, Any],
+    provenance: dict[str, Any],
     corpus: CapturedCorpus | None = None,
 ) -> RouteProtocolError:
     with testcase.assertRaises(RouteProtocolError) as caught:
@@ -246,18 +242,14 @@ def _assert_kind(
 
 def _rich_policy(
     *, joint_positive: bool = True, joint_exclusion: bool = False
-) -> tuple[dict, dict, dict]:
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     request, policy, provenance = _fresh()
     request["query"] = "synthetic alpha bridge synthetic beta block"
     policy["concepts"].append(
         {
             "ont_id": "synthetic.Gamma",
-            "support_any": [
-                _clause("c.gamma", ("g.gamma", [("token", "gamma")]))
-            ],
-            "exclude_any": [
-                _clause("c.gamma-x", ("g.gamma-x", [("token", "block")]))
-            ],
+            "support_any": [_clause("c.gamma", ("g.gamma", [("token", "gamma")]))],
+            "exclude_any": [_clause("c.gamma-x", ("g.gamma-x", [("token", "block")]))],
         }
     )
     exact = policy["joint_routes"][0]
@@ -278,20 +270,14 @@ def _rich_policy(
         )
     ]
     exact["exclude_any"] = (
-        [_clause("j.exclusion", ("g.joint-x", [("token", "block")]))]
-        if joint_exclusion
-        else []
+        [_clause("j.exclusion", ("g.joint-x", [("token", "block")]))] if joint_exclusion else []
     )
     policy["joint_routes"].append(
         {
             "joint_route_id": "j.alpha-gamma",
             "ont_ids": ["synthetic.Alpha", "synthetic.Gamma"],
-            "support_any": [
-                _clause("j.nonexact", ("g.nonexact", [("token", "block")]))
-            ],
-            "exclude_any": [
-                _clause("j.nonexact-x", ("g.nonexact-x", [("token", "block")]))
-            ],
+            "support_any": [_clause("j.nonexact", ("g.nonexact", [("token", "block")]))],
+            "exclude_any": [_clause("j.nonexact-x", ("g.nonexact-x", [("token", "block")]))],
         }
     )
     _sync(policy, provenance, request)
@@ -396,9 +382,7 @@ class SemanticRouterStateAndEvidenceTests(unittest.TestCase):
                 ]
             elif case == "joint_route_exclusion":
                 policy["joint_routes"][0]["exclude_any"] = [
-                    _clause(
-                        "j.exclusion", ("g.joint-x", [("token", "bridge")])
-                    )
+                    _clause("j.exclusion", ("g.joint-x", [("token", "bridge")]))
                 ]
             _sync(policy, provenance, request)
             result = _execute(request, policy, provenance).result
@@ -412,9 +396,7 @@ class SemanticRouterStateAndEvidenceTests(unittest.TestCase):
                 self.assertEqual(actual, states)
                 if states[0] == "abstained":
                     self.assertEqual(result["routing"]["selected_ont_ids"], [])
-                    self.assertTrue(
-                        all(item["scope"] == "domain" for item in result["evidence"])
-                    )
+                    self.assertTrue(all(item["scope"] == "domain" for item in result["evidence"]))
 
     def test_exact_evidence_schedule_joint_truth_table_and_witnesses(self) -> None:
         truth_table = {
@@ -437,10 +419,7 @@ class SemanticRouterStateAndEvidenceTests(unittest.TestCase):
             with self.subTest(positive=positive, exclusion=exclusion):
                 self.assertEqual(result["routing"]["state"], state)
                 self.assertEqual(
-                    [
-                        (item["scope"], item["ont_id"], item["clause_id"])
-                        for item in evidence[:4]
-                    ],
+                    [(item["scope"], item["ont_id"], item["clause_id"]) for item in evidence[:4]],
                     [
                         ("domain", None, "d.support"),
                         ("concept", "synthetic.Alpha", "c.alpha"),
@@ -449,12 +428,8 @@ class SemanticRouterStateAndEvidenceTests(unittest.TestCase):
                     ],
                 )
                 joint = [item for item in evidence if item["scope"] == "joint_route"]
-                self.assertEqual(
-                    [item["polarity"] for item in joint], joint_polarities
-                )
-                self.assertTrue(
-                    all(item["joint_route_id"] == "j.alpha-beta" for item in joint)
-                )
+                self.assertEqual([item["polarity"] for item in joint], joint_polarities)
+                self.assertTrue(all(item["joint_route_id"] == "j.alpha-beta" for item in joint))
                 self.assertFalse(
                     any(item["clause_id"].startswith("j.nonexact") for item in evidence)
                 )
@@ -493,9 +468,7 @@ class SemanticRouterStateAndEvidenceTests(unittest.TestCase):
 
 class SemanticRouterBudgetTests(unittest.TestCase):
     def _budget_fixture(self):
-        request, policy, provenance = _rich_policy(
-            joint_positive=True, joint_exclusion=True
-        )
+        request, policy, provenance = _rich_policy(joint_positive=True, joint_exclusion=True)
         policy["domain"]["admit_any"][0]["all_of"] = [
             {
                 "group_id": "g.domain",
@@ -527,9 +500,7 @@ class SemanticRouterBudgetTests(unittest.TestCase):
                 "clauses": len(clauses),
                 "groups_per_clause": max(len(item["all_of"]) for item in clauses),
                 "alternatives_per_group": max(
-                    len(group["any_of"])
-                    for clause in clauses
-                    for group in clause["all_of"]
+                    len(group["any_of"]) for clause in clauses for group in clause["all_of"]
                 ),
                 "total_alternatives": len(alternatives),
                 "normalized_alternative_bytes": sum(
@@ -538,19 +509,13 @@ class SemanticRouterBudgetTests(unittest.TestCase):
                 "joint_routes": len(policy["joint_routes"]),
                 "matching_work": len(route_tokens(request["query"]))
                 * sum(len(route_tokens(item["value"])) for item in alternatives),
-                "parser_depth": max(
-                    shape_usage(policy)[0], shape_usage(provenance)[0]
-                ),
-                "collection_items": max(
-                    shape_usage(policy)[1], shape_usage(provenance)[1]
-                ),
+                "parser_depth": max(shape_usage(policy)[0], shape_usage(provenance)[0]),
+                "collection_items": max(shape_usage(policy)[1], shape_usage(provenance)[1]),
             }
         )
         first = _execute(request, policy, provenance, corpus)
         limits["evidence_entries"] = len(first.result["evidence"])
-        limits["witnesses"] = sum(
-            len(item["witnesses"]) for item in first.result["evidence"]
-        )
+        limits["witnesses"] = sum(len(item["witnesses"]) for item in first.result["evidence"])
 
         # Find exact fixed points because each byte limit is itself nested in output.
         for _ in range(4):
@@ -627,9 +592,7 @@ class SemanticRouterLineageAndDiscoveryTests(unittest.TestCase):
         identity = _identity()
         derived = derived_discovery_request(request)
         unchanged = discover(corpus, derived, tool_identity=identity)
-        execution = route(
-            corpus, request, policy, provenance, tool_identity=identity
-        )
+        execution = route(corpus, request, policy, provenance, tool_identity=identity)
         nested = execution.result["discovery_result"]
         self.assertEqual(jcs_bytes(nested), jcs_bytes(unchanged.result))
         self.assertEqual(
@@ -643,24 +606,18 @@ class SemanticRouterLineageAndDiscoveryTests(unittest.TestCase):
         self.assertEqual(nested["tool_identity"], execution.result["tool_identity"])
         self.assertEqual(
             nested["effective_execution_digest"],
-            execution.effective_execution[
-                "nested_discovery_effective_execution_digest"
-            ],
+            execution.effective_execution["nested_discovery_effective_execution_digest"],
         )
         self.assertEqual(nested["algorithm"], unchanged.effective_execution["algorithm"])
         self.assertEqual(nested["effective_limits"], request["discovery_limits"])
-        self.assertEqual(
-            nested["result_digest"], discovery_digest("result", nested)
-        )
+        self.assertEqual(nested["result_digest"], discovery_digest("result", nested))
 
         effective = execution.effective_execution
         for key, expected in {
             "caller_request_digest": object_digest("caller_request", request),
             "corpus_snapshot_digest": nested["corpus_snapshot_digest"],
             "routing_policy_digest": policy["routing_policy_digest"],
-            "provenance_manifest_digest": provenance[
-                "provenance_manifest_digest"
-            ],
+            "provenance_manifest_digest": provenance["provenance_manifest_digest"],
             "tool_identity": identity,
             "algorithm": ROUTE_ALGORITHM,
             "discovery_limits": request["discovery_limits"],
@@ -730,13 +687,9 @@ class SemanticRouterLineageAndDiscoveryTests(unittest.TestCase):
 
         with (
             patch.object(router_module, "discover", side_effect=observed),
-            patch.object(
-                router_module, "evaluate_policy", side_effect=observed_evaluation
-            ),
+            patch.object(router_module, "evaluate_policy", side_effect=observed_evaluation),
         ):
-            execution = route(
-                corpus, request, policy, provenance, tool_identity=identity
-            )
+            execution = route(corpus, request, policy, provenance, tool_identity=identity)
         self.assertEqual(len(calls), 1)
         self.assertEqual(evaluation_calls, 1)
         self.assertEqual(maximum_active, 1)
@@ -746,9 +699,7 @@ class SemanticRouterLineageAndDiscoveryTests(unittest.TestCase):
         unchanged = real_discover(
             corpus, derived_discovery_request(request), tool_identity=identity
         )
-        self.assertEqual(
-            execution.result["discovery_result"], unchanged.result
-        )
+        self.assertEqual(execution.result["discovery_result"], unchanged.result)
 
     def test_lexical_scores_and_top_candidate_never_select(self) -> None:
         request, policy, provenance = _fresh()
@@ -769,12 +720,8 @@ class SemanticRouterLineageAndDiscoveryTests(unittest.TestCase):
             next(item["score"] for item in candidates if item["ont_id"] == "synthetic.Alpha"),
         )
         self.assertEqual(result["routing"]["state"], "single")
-        self.assertEqual(
-            result["routing"]["selected_ont_ids"], ["synthetic.Alpha"]
-        )
-        self.assertNotIn(
-            "synthetic.Decoy", result["routing"]["supported_ont_ids"]
-        )
+        self.assertEqual(result["routing"]["selected_ont_ids"], ["synthetic.Alpha"])
+        self.assertNotIn("synthetic.Decoy", result["routing"]["supported_ont_ids"])
 
 
 class SemanticRouterErrorAndDeterminismTests(unittest.TestCase):
@@ -782,20 +729,22 @@ class SemanticRouterErrorAndDeterminismTests(unittest.TestCase):
         request, policy, provenance = _fresh()
         base = _corpus()
         ghost = _document("synthetic.Ghost")
-        forged = CapturedCorpus(base.snapshot_bytes, base.documents + (ghost,))
+        forged = CapturedCorpus(base.snapshot_bytes, (*base.documents, ghost))
         _assert_kind(self, "invalid_ontology", request, policy, provenance, forged)
         changed = replace(base.documents[0], raw=b"x" * len(base.documents[0].raw))
         stale_digest = CapturedCorpus(base.snapshot_bytes, (changed, *base.documents[1:]))
         _assert_kind(self, "invalid_ontology", request, policy, provenance, stale_digest)
         for key, value in (("corpus_files", 1), ("corpus_bytes", 1), ("file_bytes", 1)):
             with self.subTest(key=key):
-                limited = deepcopy(request); limited["discovery_limits"][key] = value
+                limited = deepcopy(request)
+                limited["discovery_limits"][key] = value
                 _assert_kind(self, "resource_exhausted", limited, policy, provenance, base)
         limited = deepcopy(request)
         limited["route_limits"]["policy_bytes"] = len(jcs_bytes(policy)) - 1
         malformed = CapturedCorpus(b"{", ())
         _assert_kind(self, "resource_exhausted", limited, policy, provenance, malformed)
-        structural = deepcopy(request); structural["route_limits"]["clauses"] = 1
+        structural = deepcopy(request)
+        structural["route_limits"]["clauses"] = 1
         _assert_kind(self, "resource_exhausted", structural, policy, provenance, malformed)
 
     def test_real_unsupported_identity_and_schema_incompatibility_mappings(self) -> None:
@@ -803,21 +752,33 @@ class SemanticRouterErrorAndDeterminismTests(unittest.TestCase):
         unsupported = deepcopy(request)
         unsupported["identity_selector"] = {"kind": "future_selector"}
         _assert_kind(self, "unsupported_identity", unsupported, policy, provenance, _corpus())
-        identity = _identity(); identity["kind"] = "adopted_runtime"
+        identity = _identity()
+        identity["kind"] = "adopted_runtime"
         identity["digest"] = discovery_digest("tool_identity", identity)
         with self.assertRaises(RouteProtocolError) as caught:
             route(_corpus(), request, policy, provenance, tool_identity=identity)
         self.assertEqual(caught.exception.kind, "unsupported_identity")
-        identity = _identity(); identity["python_version"] = "3.11.9"
-        identity["digest"] = discovery_digest("tool_identity", identity)
-        with self.assertRaises(RouteProtocolError) as caught:
-            route(_corpus(), request, policy, provenance, tool_identity=identity)
-        self.assertEqual(caught.exception.kind, "incompatible")
-        with patch.object(router_module.unicodedata, "unidata_version", "14.0.0"):
+        for field, value in (
+            ("python_version", "3.11.9"),
+            ("python_version", "3.12.12"),
+            ("unicode_data", "14.0.0"),
+        ):
+            with self.subTest(field=field, value=value):
+                identity = _identity()
+                identity[field] = value
+                identity["digest"] = discovery_digest("tool_identity", identity)
+                with self.assertRaises(RouteProtocolError) as caught:
+                    route(_corpus(), request, policy, provenance, tool_identity=identity)
+                self.assertEqual(caught.exception.kind, "incompatible")
+        with patch.object(
+            router_module, "validate_invariants", side_effect=RouteProtocolError("incompatible")
+        ):
             _assert_kind(self, "incompatible", request, policy, provenance, _corpus())
-        with patch.object(router_module, "validate_invariants", side_effect=RouteProtocolError("incompatible")):
-            _assert_kind(self, "incompatible", request, policy, provenance, _corpus())
-        with patch.object(router_module, "validate_discovery_definition", side_effect=ProtocolError("schema incompatible")):
+        with patch.object(
+            router_module,
+            "validate_discovery_definition",
+            side_effect=ProtocolError("schema incompatible"),
+        ):
             _assert_kind(self, "incompatible", request, policy, provenance, _corpus())
 
     def test_safe_operational_errors_are_distinct_from_abstention_and_leak_nothing(self) -> None:
@@ -843,44 +804,35 @@ class SemanticRouterErrorAndDeterminismTests(unittest.TestCase):
                 "incompatible",
                 "internal",
             ):
-                with self.subTest(kind=kind), patch.object(
-                    router_module,
-                    "discover",
-                    side_effect=DiscoveryError(kind, "SECRET_EXCEPTION"),
+                with (
+                    self.subTest(kind=kind),
+                    patch.object(
+                        router_module,
+                        "discover",
+                        side_effect=DiscoveryError(kind, "SECRET_EXCEPTION"),
+                    ),
                 ):
-                    error = _assert_kind(
-                        self, kind, request, policy, provenance, _corpus()
-                    )
-                    self.assertTrue(
-                        all(secret not in str(error) for secret in secrets)
-                    )
+                    error = _assert_kind(self, kind, request, policy, provenance, _corpus())
+                    self.assertTrue(all(secret not in str(error) for secret in secrets))
 
             with patch.object(
                 router_module,
                 "discover",
                 side_effect=OSError("SECRET_EXCEPTION SECRET_PATH"),
             ):
-                error = _assert_kind(
-                    self, "internal", request, policy, provenance, _corpus()
-                )
+                error = _assert_kind(self, "internal", request, policy, provenance, _corpus())
                 self.assertTrue(all(secret not in str(error) for secret in secrets))
 
         invalid_policy = deepcopy(policy)
         invalid_policy["authority"]["path"] = "/SECRET_PATH/policy.json"
-        invalid_policy["routing_policy_digest"] = object_digest(
-            "routing_policy", invalid_policy
-        )
-        error = _assert_kind(
-            self, "invalid_policy", request, invalid_policy, provenance, _corpus()
-        )
+        invalid_policy["routing_policy_digest"] = object_digest("routing_policy", invalid_policy)
+        error = _assert_kind(self, "invalid_policy", request, invalid_policy, provenance, _corpus())
         self.assertNotIn("SECRET_PATH", str(error))
 
     def test_malformed_corpus_is_an_operational_error_not_abstention(self) -> None:
         request, policy, provenance = _fresh()
         malformed = CapturedCorpus(b'{"SECRET_PATH":"SECRET_POLICY_CONTENT"}', ())
-        error = _assert_kind(
-            self, "invalid_ontology", request, policy, provenance, malformed
-        )
+        error = _assert_kind(self, "invalid_ontology", request, policy, provenance, malformed)
         self.assertEqual(str(error), SAFE_ERROR_MESSAGES["invalid_ontology"])
 
     def test_repeat_canonical_bytes_are_exact_and_inputs_are_unchanged(self) -> None:

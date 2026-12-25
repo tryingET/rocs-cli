@@ -10,7 +10,7 @@ _DISPATCH_TOKEN = "__ROCS_DISPATCH__"
 _WORKSPACE_DEFAULT_TOKEN = "__ROCS_WORKSPACE_DEFAULT__"
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
-_WRAPPER = r'''#!/usr/bin/env bash
+_WRAPPER = r"""#!/usr/bin/env bash
 set -euo pipefail
 export PATH="/usr/local/bin:/usr/bin:/bin"
 unset PYTHONPATH PYTHONHOME LD_PRELOAD LD_LIBRARY_PATH
@@ -21,7 +21,10 @@ artifact="$owner_repo/tools/rocs-cli"
 export ROCS_REPO="$repo"
 __ROCS_WORKSPACE_DEFAULT__
 export PYTHONDONTWRITEBYTECODE=1
-exec python3 -I -S -B -c 'import os; f=os.fdopen(3, "r", encoding="utf-8"); s=f.read(); f.close(); exec(compile(s, "<rocs-sealed-launcher>", "exec"))' "$repo" "$artifact" "$@" 3<<'PY'
+exec python3 -I -S -B -c 'import os
+with os.fdopen(3, "r", encoding="utf-8") as f:
+    s = f.read()
+exec(compile(s, "<rocs-sealed-launcher>", "exec"))' "$repo" "$artifact" "$@" 3<<'PY'
 from __future__ import annotations
 
 import fcntl
@@ -39,6 +42,14 @@ import unicodedata
 import zipfile
 from pathlib import PurePosixPath
 
+
+def _fail(message: str) -> SystemExit:
+    return SystemExit(f"ROCS bundled runtime invalid: {message}")
+
+
+if sys.version_info < (3, 14):
+    raise _fail("system Python 3.14 or newer is required")
+
 _RECEIPT = "VENDORED_HASHES.json"
 _TRUSTED_RECEIPT_SHA256 = "__ROCS_VENDORED_LOCK_SHA256__"
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
@@ -47,10 +58,6 @@ _SEALS = fcntl.F_SEAL_SEAL | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_S
 _ACTIVE_CHILD = 0
 _PENDING_SIGNAL = 0
 _HANDLED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-
-
-def _fail(message: str) -> SystemExit:
-    return SystemExit(f"ROCS bundled runtime invalid: {message}")
 
 
 def _strict_json(raw: bytes) -> object:
@@ -68,7 +75,7 @@ def _strict_json(raw: bytes) -> object:
 def _safe_parts(value: object) -> tuple[str, ...]:
     if type(value) is not str or not value or "\\" in value:
         raise ValueError(f"invalid receipt path: {value!r}")
-    if unicodedata.normalize("NFC", value) != value or any(ord(character) < 32 for character in value):
+    if unicodedata.normalize("NFC", value) != value or any(ord(ch) < 32 for ch in value):
         raise ValueError(f"invalid receipt path: {value!r}")
     pure = PurePosixPath(value)
     if pure.is_absolute() or pure.as_posix() != value or "//" in value:
@@ -392,10 +399,10 @@ except (OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError, zipfile.B
     raise _fail(str(exc)) from exc
 raise SystemExit(status)
 PY
-'''
+"""
 
 
-_FIXED_DISPATCH = '''profile = os.environ.get("ROCS_CI_PROFILE", "local-dev")
+_FIXED_DISPATCH = """profile = os.environ.get("ROCS_CI_PROFILE", "local-dev")
         if profile == "local-dev":
             resolve = ["--only", "path"]
         elif profile in ("main-strict", "branch-ci"):
@@ -413,14 +420,15 @@ _FIXED_DISPATCH = '''profile = os.environ.get("ROCS_CI_PROFILE", "local-dev")
             status = _run_captured_argv(arguments)
             if status:
                 return status
-        return 0'''
+        return 0"""
 _FIXED_WORKSPACE_DEFAULT = 'export ROCS_WORKSPACE_ROOT="${ROCS_WORKSPACE_ROOT:-$repo}"'
 # The generic launcher is the interactive entrypoint: default the workspace to the nearest
 # ancestor holding every <repo:...@ref> layer the manifest names, and resolve refs unless the
 # caller opts out with ROCS_RESOLVE_REFS=0. The fixed gate keeps its explicit profile contract.
 _GENERIC_WORKSPACE_DEFAULT = r"""if [[ -z "${ROCS_WORKSPACE_ROOT:-}" ]]; then
   ROCS_WORKSPACE_ROOT="$repo"
-  refs="$(sed -n 's/.*<repo:\([^@>]*\)@.*/\1/p' "$repo/ontology/manifest.yaml" "$repo/manifest.yaml" 2>/dev/null || true)"
+  refs="$(sed -n 's/.*<repo:\([^@>]*\)@.*/\1/p' "$repo/ontology/manifest.yaml" \
+    "$repo/manifest.yaml" 2>/dev/null || true)"
   if [[ -n "$refs" ]]; then
     ws="$(dirname -- "$repo")"
     while :; do
@@ -440,21 +448,34 @@ export ROCS_RESOLVE_REFS="${ROCS_RESOLVE_REFS:-1}"
 _GENERIC_DISPATCH = "return _run_captured_argv(sys.argv[3:])"
 
 
-def _render_wrapper(receipt_sha256: str, *, owner_relative: str, dispatch: str, workspace_default: str) -> str:
+def _render_wrapper(
+    receipt_sha256: str, *, owner_relative: str, dispatch: str, workspace_default: str
+) -> str:
     if _HEX64_RE.fullmatch(receipt_sha256) is None:
         raise ValueError("receipt_sha256 must be lowercase SHA-256 hex")
-    return (_WRAPPER.replace(_LOCK_DIGEST_TOKEN, receipt_sha256)
-            .replace(_OWNER_REL_TOKEN, owner_relative).replace(_WORKSPACE_DEFAULT_TOKEN, workspace_default)
-            .replace(_DISPATCH_TOKEN, dispatch))
+    return (
+        _WRAPPER.replace(_LOCK_DIGEST_TOKEN, receipt_sha256)
+        .replace(_OWNER_REL_TOKEN, owner_relative)
+        .replace(_WORKSPACE_DEFAULT_TOKEN, workspace_default)
+        .replace(_DISPATCH_TOKEN, dispatch)
+    )
 
 
 def render_ci_wrapper(receipt_sha256: str) -> str:
     """Bind one generated fixed gate to an exact vendored receipt."""
-    return _render_wrapper(receipt_sha256, owner_relative="../..", dispatch=_FIXED_DISPATCH,
-                           workspace_default=_FIXED_WORKSPACE_DEFAULT)
+    return _render_wrapper(
+        receipt_sha256,
+        owner_relative="../..",
+        dispatch=_FIXED_DISPATCH,
+        workspace_default=_FIXED_WORKSPACE_DEFAULT,
+    )
 
 
 def render_cli_wrapper(receipt_sha256: str) -> str:
     """Bind one generic argv-preserving launcher to an exact vendored receipt."""
-    return _render_wrapper(receipt_sha256, owner_relative="..", dispatch=_GENERIC_DISPATCH,
-                           workspace_default=_GENERIC_WORKSPACE_DEFAULT)
+    return _render_wrapper(
+        receipt_sha256,
+        owner_relative="..",
+        dispatch=_GENERIC_DISPATCH,
+        workspace_default=_GENERIC_WORKSPACE_DEFAULT,
+    )

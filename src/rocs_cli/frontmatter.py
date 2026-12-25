@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import yaml
-
 
 FRONT_RE = re.compile(r"^---\n(.*?)\n---\n", re.S)
 
@@ -18,7 +18,7 @@ def split_frontmatter(text: str) -> tuple[object | None, str]:
     return fm, text[m.end() :]
 
 
-def load_frontmatter(path: Path) -> tuple[dict, str]:
+def load_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
     text = path.read_text("utf-8")
     try:
         fm, body = split_frontmatter(text)
@@ -34,16 +34,15 @@ def load_frontmatter(path: Path) -> tuple[dict, str]:
     return fm, body
 
 
-def dump_frontmatter(fm: dict) -> str:
+def dump_frontmatter(fm: dict[str, Any]) -> str:
     y = yaml.safe_dump(fm, sort_keys=False, allow_unicode=True)
     if not y.endswith("\n"):
         y += "\n"
     return f"---\n{y}---\n"
 
 
-def write_doc(path: Path, fm: dict, body: str) -> None:
+def write_doc(path: Path, fm: dict[str, Any], body: str) -> None:
     front = dump_frontmatter(fm)
     if body and not body.startswith("\n"):
         body = "\n" + body
     path.write_text(front + body, "utf-8")
-

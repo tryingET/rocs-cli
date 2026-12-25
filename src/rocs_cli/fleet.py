@@ -3,54 +3,92 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from rocs_cli.capabilities import CAPABILITY_NAMES, CLASS_REQUIREMENTS
+from rocs_cli.capabilities import CAPABILITY_NAMES as CAPABILITY_NAMES
+from rocs_cli.capabilities import CLASS_REQUIREMENTS as CLASS_REQUIREMENTS
 from rocs_cli.fcos_gate import (
-    FCOS_CI_WRAPPER_CANDIDATES,
-    FCOS_CI_WRAPPER_TEMPLATE_CANDIDATES,
-    FCOS_GATE_HOOK_CANDIDATES,
-    FCOS_GATE_HOOK_PATH,
-    FCOS_GATE_HOOK_TEMPLATE_CANDIDATES,
-    LEGACY_FCOS_GATE_CANDIDATES,
-    hook_contract_evidence,
-    wrapper_workspace_contract_evidence,
+    FCOS_CI_WRAPPER_CANDIDATES as FCOS_CI_WRAPPER_CANDIDATES,
+)
+from rocs_cli.fcos_gate import (
+    FCOS_CI_WRAPPER_TEMPLATE_CANDIDATES as FCOS_CI_WRAPPER_TEMPLATE_CANDIDATES,
+)
+from rocs_cli.fcos_gate import (
+    FCOS_GATE_HOOK_CANDIDATES as FCOS_GATE_HOOK_CANDIDATES,
+)
+from rocs_cli.fcos_gate import (
+    FCOS_GATE_HOOK_PATH as FCOS_GATE_HOOK_PATH,
+)
+from rocs_cli.fcos_gate import (
+    FCOS_GATE_HOOK_TEMPLATE_CANDIDATES as FCOS_GATE_HOOK_TEMPLATE_CANDIDATES,
+)
+from rocs_cli.fcos_gate import (
+    LEGACY_FCOS_GATE_CANDIDATES as LEGACY_FCOS_GATE_CANDIDATES,
+)
+from rocs_cli.fcos_gate import (
+    hook_contract_evidence as hook_contract_evidence,
+)
+from rocs_cli.fcos_gate import (
+    wrapper_workspace_contract_evidence as wrapper_workspace_contract_evidence,
 )
 from rocs_cli.fleet_detection import (
-    LOCATOR_RE,
-    MANIFEST_CANDIDATES,
-    _blocked_hits,
+    LOCATOR_RE as LOCATOR_RE,
+)
+from rocs_cli.fleet_detection import (
+    MANIFEST_CANDIDATES as MANIFEST_CANDIDATES,
+)
+from rocs_cli.fleet_detection import (
+    _blocked_hits as _blocked_hits,
+)
+from rocs_cli.fleet_detection import (
     _detect_capabilities,
-    _hook_contract_status,
-    _manifest_contract_status,
-    _probe_paths,
     _safe_bool,
-    _valid_hits,
-    _wrapper_workspace_contract,
+)
+from rocs_cli.fleet_detection import (
+    _hook_contract_status as _hook_contract_status,
+)
+from rocs_cli.fleet_detection import (
+    _manifest_contract_status as _manifest_contract_status,
+)
+from rocs_cli.fleet_detection import (
+    _probe_paths as _probe_paths,
+)
+from rocs_cli.fleet_detection import (
+    _valid_hits as _valid_hits,
+)
+from rocs_cli.fleet_detection import (
+    _wrapper_workspace_contract as _wrapper_workspace_contract,
 )
 from rocs_cli.fleet_policy import (
     CAPABILITY_KEYS,
     PolicyError,
     _load_policy,
-    _require_list,
-    _require_mapping,
     _validate_policy,
 )
+from rocs_cli.fleet_policy import (
+    _require_list as _require_list,
+)
+from rocs_cli.fleet_policy import (
+    _require_mapping as _require_mapping,
+)
 from rocs_cli.fleet_preflight import (
-    FileProbe,
+    FileProbe as FileProbe,
+)
+from rocs_cli.fleet_preflight import (
     FleetPreflightError,
     normalize_policy_repo_path,
-    probe_managed_candidates,
-    read_utf8_text,
 )
-from rocs_cli.managed_surface import strip_hash_comments, yaml_scalar_strings
-from rocs_cli.vendored import verify_vendored_hashes
-
+from rocs_cli.fleet_preflight import (
+    probe_managed_candidates as probe_managed_candidates,
+)
+from rocs_cli.fleet_preflight import (
+    read_utf8_text as read_utf8_text,
+)
+from rocs_cli.managed_surface import strip_hash_comments as strip_hash_comments
+from rocs_cli.managed_surface import yaml_scalar_strings as yaml_scalar_strings
+from rocs_cli.vendored import verify_vendored_hashes as verify_vendored_hashes
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -61,7 +99,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Audit FCOS fleet policy capabilities and emit deterministic scorecards."
     )
-    parser.add_argument("--workspace-root", required=True, help="Workspace root containing local repos")
+    parser.add_argument(
+        "--workspace-root", required=True, help="Workspace root containing local repos"
+    )
     parser.add_argument("--policy", required=True, help="Path to fleet-state.yaml")
     parser.add_argument(
         "--json",
@@ -87,7 +127,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-
 def _sort_caps(caps: dict[str, Any]) -> dict[str, Any]:
     return {k: caps.get(k) for k in CAPABILITY_KEYS}
 
@@ -97,7 +136,9 @@ def _build_scorecard(
 ) -> dict[str, Any]:
     repo_classes = policy["repo_classes"]
     fleet_entries = policy["fleet"]["repos"]
-    kill_switch_mode = policy.get("kill_switch", {}).get("fcos_enforcement", {}).get("mode", "unknown")
+    kill_switch_mode = (
+        policy.get("kill_switch", {}).get("fcos_enforcement", {}).get("mode", "unknown")
+    )
 
     repo_rows: list[dict[str, Any]] = []
     total_require_violations = 0
@@ -167,7 +208,9 @@ def _build_scorecard(
     requirement_violation_entries = [r for r in repo_rows if r["requirement_violations"]]
     declaration_drift_entries = [r for r in repo_rows if r["declaration_drifts"]]
 
-    exit_code = EXIT_OK if total_require_violations == 0 and total_decl_drifts == 0 else EXIT_VIOLATIONS
+    exit_code = (
+        EXIT_OK if total_require_violations == 0 and total_decl_drifts == 0 else EXIT_VIOLATIONS
+    )
     if report_only:
         exit_code = EXIT_OK
 
@@ -179,7 +222,11 @@ def _build_scorecard(
         "requirement_violations": total_require_violations,
         "declaration_drift_entries": len(declaration_drift_entries),
         "declaration_drifts": total_decl_drifts,
-        "status": "fail" if total_require_violations else "action_required" if total_decl_drifts else "pass",
+        "status": "fail"
+        if total_require_violations
+        else "action_required"
+        if total_decl_drifts
+        else "pass",
     }
 
     scorecard = {
@@ -230,46 +277,44 @@ def _yn(value: bool) -> str:
 
 def _render_markdown(scorecard: dict[str, Any]) -> str:
     s = scorecard["summary"]
-    lines: list[str] = []
-    lines.append("# FCOS Fleet Audit Scorecard")
-    lines.append("")
-    lines.append(f"- workspace_root: `{scorecard['workspace_root']}`")
-    lines.append(f"- policy: `{scorecard['policy']}`")
-    lines.append(f"- kill_switch_mode: `{scorecard['kill_switch_mode']}`")
-    lines.append(f"- report_only: `{str(scorecard['report_only']).lower()}`")
-    lines.append(f"- status: `{s['status']}`")
-    lines.append(f"- suggested_exit_code: `{scorecard['exit_code']}`")
-    lines.append("")
-    lines.append("## Summary")
-    lines.append("")
-    lines.append("| metric | value |")
-    lines.append("|---|---:|")
-    lines.append(f"| total_entries | {s['total_entries']} |")
-    lines.append(f"| existing_entries | {s['existing_entries']} |")
-    lines.append(f"| missing_entries | {s['missing_entries']} |")
-    lines.append(f"| requirement_violation_entries | {s['requirement_violation_entries']} |")
-    lines.append(f"| requirement_violations | {s['requirement_violations']} |")
-    lines.append(f"| declaration_drift_entries | {s['declaration_drift_entries']} |")
-    lines.append(f"| declaration_drifts | {s['declaration_drifts']} |")
-    lines.append("")
+    lines = [
+        "# FCOS Fleet Audit Scorecard",
+        "",
+        f"- workspace_root: `{scorecard['workspace_root']}`",
+        f"- policy: `{scorecard['policy']}`",
+        f"- kill_switch_mode: `{scorecard['kill_switch_mode']}`",
+        f"- report_only: `{str(scorecard['report_only']).lower()}`",
+        f"- status: `{s['status']}`",
+        f"- suggested_exit_code: `{scorecard['exit_code']}`",
+        "",
+        "## Summary",
+        "",
+        "| metric | value |",
+        "|---|---:|",
+        f"| total_entries | {s['total_entries']} |",
+        f"| existing_entries | {s['existing_entries']} |",
+        f"| missing_entries | {s['missing_entries']} |",
+        f"| requirement_violation_entries | {s['requirement_violation_entries']} |",
+        f"| requirement_violations | {s['requirement_violations']} |",
+        f"| declaration_drift_entries | {s['declaration_drift_entries']} |",
+        f"| declaration_drifts | {s['declaration_drifts']} |",
+        "",
+    ]
 
     req_viol = scorecard["violations"]["required_capabilities"]
-    lines.append("## Required Capability Violations")
-    lines.append("")
+    lines.extend(["## Required Capability Violations", ""])
     if not req_viol:
-        lines.append("none")
-        lines.append("")
+        lines.extend(["none", ""])
     else:
-        lines.append("| path | class | missing_required_capabilities |")
-        lines.append("|---|---|---|")
+        lines.extend(["| path | class | missing_required_capabilities |", "|---|---|---|"])
         for row in req_viol:
             lines.append(f"| `{row['path']}` | `{row['class']}` | `{', '.join(row['missing'])}` |")
         lines.append("")
 
-    lines.append("## Repo Results")
-    lines.append("")
+    lines.extend(["## Repo Results", ""])
     lines.append(
-        "| path | class | exists | rocs_cli_vendored | ontology_manifest | rocs_ci_gate | required_missing | declaration_drifts |"
+        "| path | class | exists | rocs_cli_vendored | ontology_manifest | "
+        "rocs_ci_gate | required_missing | declaration_drifts |"
     )
     lines.append("|---|---|---|---|---|---|---|---|")
     for row in scorecard["repos"]:
@@ -277,16 +322,10 @@ def _render_markdown(scorecard: dict[str, Any]) -> str:
         missing = ", ".join(row["requirement_violations"]) or "-"
         drifts = ", ".join(row["declaration_drifts"]) or "-"
         lines.append(
-            "| `{path}` | `{cls}` | {exists} | {vendored} | {manifest} | {ci} | `{missing}` | `{drifts}` |".format(
-                path=row["path"],
-                cls=row["class"],
-                exists=_yn(bool(row["exists"])),
-                vendored=_yn(bool(obs.get("rocs_cli_vendored"))),
-                manifest=_yn(bool(obs.get("ontology_manifest"))),
-                ci=_yn(bool(obs.get("rocs_ci_gate"))),
-                missing=missing,
-                drifts=drifts,
-            )
+            f"| `{row['path']}` | `{row['class']}` | {_yn(bool(row['exists']))} | "
+            f"{_yn(bool(obs.get('rocs_cli_vendored')))} | "
+            f"{_yn(bool(obs.get('ontology_manifest')))} | "
+            f"{_yn(bool(obs.get('rocs_ci_gate')))} | `{missing}` | `{drifts}` |"
         )
 
     return "\n".join(lines).rstrip() + "\n"
@@ -301,7 +340,9 @@ def _write_output(dest: str, payload: str) -> None:
     out.write_text(payload, "utf-8")
 
 
-def observe(workspace_root: Path, policy_path: Path, *, report_only: bool = False) -> tuple[dict[str, Any], int]:
+def observe(
+    workspace_root: Path, policy_path: Path, *, report_only: bool = False
+) -> tuple[dict[str, Any], int]:
     """Observe fleet state without mutation."""
     workspace_root, policy_path = workspace_root.resolve(), policy_path.resolve()
     if not workspace_root.is_dir():
@@ -319,14 +360,24 @@ def plan(workspace_root: Path, policy_path: Path) -> tuple[dict[str, Any], int]:
     """Produce deterministic convergence actions from fresh observations."""
     observed, _ = observe(workspace_root, policy_path, report_only=True)
     actions = [
-        {"action": "converge", "path": row["path"], "class": row["class"], "missing": row["requirement_violations"]}
+        {
+            "action": "converge",
+            "path": row["path"],
+            "class": row["class"],
+            "missing": row["requirement_violations"],
+        }
         for row in observed["repos"]
         if row["requirement_violations"]
     ]
     actions.extend(
-        {"action": "manual-governance-followup", "path": row["path"], "class": row["class"],
-         "declaration_drifts": row["declaration_drifts"]}
-        for row in observed["repos"] if row["declaration_drifts"]
+        {
+            "action": "manual-governance-followup",
+            "path": row["path"],
+            "class": row["class"],
+            "declaration_drifts": row["declaration_drifts"],
+        }
+        for row in observed["repos"]
+        if row["declaration_drifts"]
     )
     actions.sort(key=lambda action: (action["path"], action["action"]))
     payload = {
@@ -340,7 +391,9 @@ def plan(workspace_root: Path, policy_path: Path) -> tuple[dict[str, Any], int]:
     return payload, EXIT_VIOLATIONS if actions else EXIT_OK
 
 
-def apply(workspace_root: Path, policy_path: Path, *, dry_run: bool = False) -> tuple[dict[str, Any], int]:
+def apply(
+    workspace_root: Path, policy_path: Path, *, dry_run: bool = False
+) -> tuple[dict[str, Any], int]:
     """Apply only bootstrap-managed actions from a freshly recomputed plan."""
     from rocs_cli.wave1 import bootstrap
 
@@ -352,8 +405,15 @@ def apply(workspace_root: Path, policy_path: Path, *, dry_run: bool = False) -> 
         target = workspace_root.resolve() / action["path"]
         if action["action"] != "converge":
             action_required = True
-            results.append({"target": str(target), "ok": False, "blocked": True,
-                            "action": action["action"], "reason": "governance declaration drift requires owner follow-up"})
+            results.append(
+                {
+                    "target": str(target),
+                    "ok": False,
+                    "blocked": True,
+                    "action": action["action"],
+                    "reason": "governance declaration drift requires owner follow-up",
+                }
+            )
             continue
         try:
             results.append(bootstrap(target, action["class"], dry_run=dry_run, converge=True))
@@ -364,14 +424,22 @@ def apply(workspace_root: Path, policy_path: Path, *, dry_run: bool = False) -> 
     return {**payload, "operation": "apply", "dry_run": dry_run, "results": results}, code
 
 
-def run(workspace_root: Path, policy_path: Path, *, mode: str = "apply") -> tuple[dict[str, Any], int]:
+def run(
+    workspace_root: Path, policy_path: Path, *, mode: str = "apply"
+) -> tuple[dict[str, Any], int]:
     """Execute the closed nightly loop and include final observation evidence."""
     if mode == "audit-only":
         applied, apply_code = ({"operation": "apply", "results": []}, EXIT_OK)
     else:
         applied, apply_code = apply(workspace_root, policy_path, dry_run=mode == "patch")
     final, final_code = observe(workspace_root, policy_path)
-    payload = {"schema_version": 1, "operation": "run", "mode": mode, "apply": applied, "final": final}
+    payload = {
+        "schema_version": 1,
+        "operation": "run",
+        "mode": mode,
+        "apply": applied,
+        "final": final,
+    }
     return payload, apply_code or final_code
 
 

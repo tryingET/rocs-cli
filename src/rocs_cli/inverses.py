@@ -20,7 +20,7 @@ def check_inverses(
             return v or None
         return None
 
-    for rid, rdoc in relations.items():
+    for _rid, rdoc in relations.items():
         inv = rdoc.ont.get("inverse")
         if inv is None:
             continue

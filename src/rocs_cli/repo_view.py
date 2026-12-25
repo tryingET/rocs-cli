@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 
 from rocs_cli.errors import RocsCliError
-from rocs_cli.layers import LayerSpec, repo_root as _repo_root, resolve_layers
+from rocs_cli.layers import LayerSpec, resolve_layers
+from rocs_cli.layers import repo_root as _repo_root
 from rocs_cli.model import OntDoc, collect_docs
 from rocs_cli.source_contract import (
     SOURCE_CONTRACT_V1,
@@ -91,4 +92,6 @@ def load_repo_view(
             message = _system_exit_message(e) or "invalid ontology content"
             raise RocsCliError(kind="content", message=message) from None
 
-    return RepoView(repo=repo_path, layers=layers, meta=meta, concepts=concepts, relations=relations)
+    return RepoView(
+        repo=repo_path, layers=layers, meta=meta, concepts=concepts, relations=relations
+    )

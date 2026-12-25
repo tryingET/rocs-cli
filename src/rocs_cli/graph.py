@@ -33,7 +33,9 @@ def build_edges(concepts: dict[str, OntDoc], *, rel_filter: set[str] | None) -> 
     return edges
 
 
-def collapse_nodes(nodes: list[str], edges: list[GraphEdge], *, prefixes: list[str]) -> tuple[list[str], list[GraphEdge]]:
+def collapse_nodes(
+    nodes: list[str], edges: list[GraphEdge], *, prefixes: list[str]
+) -> tuple[list[str], list[GraphEdge]]:
     if not prefixes:
         return nodes, edges
     prefixes = [p.strip().rstrip(".") for p in prefixes if p.strip()]
@@ -54,7 +56,9 @@ def collapse_nodes(nodes: list[str], edges: list[GraphEdge], *, prefixes: list[s
     return sorted(mapped_nodes), out_edges
 
 
-def compute_layout(nodes: list[str], edges: list[GraphEdge], *, layout: str) -> dict[str, tuple[float, float]]:
+def compute_layout(
+    nodes: list[str], edges: list[GraphEdge], *, layout: str
+) -> dict[str, tuple[float, float]]:
     if layout not in ("grid", "dag"):
         raise ValueError("layout must be grid|dag")
     if layout == "grid":
@@ -122,14 +126,18 @@ def export_dot(nodes: list[str], edges: list[GraphEdge]) -> str:
     for n in nodes:
         lines.append(f'  "{_dot_escape(n)}";')
     for e in edges:
-        lines.append(f'  "{_dot_escape(e.src)}" -> "{_dot_escape(e.dst)}" [label="{_dot_escape(e.rel)}"];')
+        lines.append(
+            f'  "{_dot_escape(e.src)}" -> "{_dot_escape(e.dst)}" [label="{_dot_escape(e.rel)}"];'
+        )
     lines.append("}")
     return "\n".join(lines) + "\n"
 
 
-def export_excalidraw(nodes: list[str], edges: list[GraphEdge], *, layout: dict[str, tuple[float, float]]) -> dict:
+def export_excalidraw(
+    nodes: list[str], edges: list[GraphEdge], *, layout: dict[str, tuple[float, float]]
+) -> dict[str, object]:
     # Minimal Excalidraw-like JSON: deterministic ids + stable layout.
-    elements: list[dict] = []
+    elements: list[dict[str, object]] = []
     for i, n in enumerate(nodes):
         x, y = layout.get(n, (0.0, 0.0))
         rid = f"rect_{i}"
@@ -241,13 +249,26 @@ def export_excalidraw(nodes: list[str], edges: list[GraphEdge], *, layout: dict[
             }
         )
 
-    return {"type": "excalidraw", "version": 2, "source": "rocs", "elements": elements, "appState": {}, "files": {}}
+    return {
+        "type": "excalidraw",
+        "version": 2,
+        "source": "rocs",
+        "elements": elements,
+        "appState": {},
+        "files": {},
+    }
 
 
-def export_excalidraw_cli_json(nodes: list[str], edges: list[GraphEdge], *, direction: str) -> dict:
+def export_excalidraw_cli_json(
+    nodes: list[str], edges: list[GraphEdge], *, direction: str
+) -> dict[str, object]:
     out_nodes = [{"id": n, "type": "rectangle", "label": n} for n in nodes]
     out_edges = [{"from": e.src, "to": e.dst, "label": e.rel} for e in edges]
-    return {"nodes": out_nodes, "edges": out_edges, "options": {"direction": direction, "nodeSpacing": 60}}
+    return {
+        "nodes": out_nodes,
+        "edges": out_edges,
+        "options": {"direction": direction, "nodeSpacing": 60},
+    }
 
 
 def write_graph(
@@ -268,9 +289,15 @@ def write_graph(
         out_path.write_text(json.dumps(payload, indent=2) + "\n", "utf-8")
         return
     if fmt == "excalidraw":
-        out_path.write_text(json.dumps(export_excalidraw(nodes, edges, layout=layout), indent=2) + "\n", "utf-8")
+        out_path.write_text(
+            json.dumps(export_excalidraw(nodes, edges, layout=layout), indent=2) + "\n", "utf-8"
+        )
         return
     if fmt == "excalidraw-cli-json":
-        out_path.write_text(json.dumps(export_excalidraw_cli_json(nodes, edges, direction=direction), indent=2) + "\n", "utf-8")
+        out_path.write_text(
+            json.dumps(export_excalidraw_cli_json(nodes, edges, direction=direction), indent=2)
+            + "\n",
+            "utf-8",
+        )
         return
     raise ValueError(f"unknown format: {fmt}")

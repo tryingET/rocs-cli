@@ -11,13 +11,18 @@ from typing import Any
 
 from rocs_cli.semantic_protocol import jcs_bytes
 
-
 CORE_VENDORED_FILES: tuple[Path, ...] = (Path("pyproject.toml"), Path("README.md"))
 PINNED_VENDORED_FILES: tuple[Path, ...] = (Path("uv.lock"), Path("rocs.py"))
 _RECEIPT = "VENDORED_HASHES.json"
 _SCHEMA3_FIELDS = {
-    "schema_version", "artifact", "upstream_project", "upstream_version",
-    "source_commit", "uv_lock_sha256", "files", "bundle_manifest_digest",
+    "schema_version",
+    "artifact",
+    "upstream_project",
+    "upstream_version",
+    "source_commit",
+    "uv_lock_sha256",
+    "files",
+    "bundle_manifest_digest",
 }
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -43,12 +48,22 @@ def _read_private_regular(path: Path, *, return_bytes: bool) -> bytes | str:
                 chunks.append(chunk)
         after = os.fstat(fd)
         identity_before = (
-            before.st_dev, before.st_ino, before.st_mode, before.st_nlink,
-            before.st_size, before.st_mtime_ns, before.st_ctime_ns,
+            before.st_dev,
+            before.st_ino,
+            before.st_mode,
+            before.st_nlink,
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
         )
         identity_after = (
-            after.st_dev, after.st_ino, after.st_mode, after.st_nlink,
-            after.st_size, after.st_mtime_ns, after.st_ctime_ns,
+            after.st_dev,
+            after.st_ino,
+            after.st_mode,
+            after.st_nlink,
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_ctime_ns,
         )
         if identity_before != identity_after:
             raise ValueError(f"file changed during read: {path}")
@@ -93,7 +108,9 @@ def validate_vendor_target(*, repo_root: Path, target: Path) -> None:
     resolved_source_pkg = (resolved_repo_root / "src" / "rocs_cli").resolve()
     if resolved_target == resolved_repo_root:
         raise ValueError("refusing to vendor into source repo root")
-    if resolved_target == resolved_source_pkg or resolved_target.is_relative_to(resolved_source_pkg):
+    if resolved_target == resolved_source_pkg or resolved_target.is_relative_to(
+        resolved_source_pkg
+    ):
         raise ValueError(f"refusing to vendor into source package tree: {resolved_target}")
     if resolved_target.is_relative_to(resolved_repo_root):
         raise ValueError(f"refusing to vendor into source repo tree: {resolved_target}")
@@ -117,17 +134,32 @@ def iter_vendored_relpaths(vendored_dir: Path) -> list[Path]:
 
 
 def _safe_manifest_path(value: object, *, legacy: bool) -> Path | None:
-    if type(value) is not str or not value or "\\" in value or unicodedata.normalize("NFC", value) != value:
+    if (
+        type(value) is not str
+        or not value
+        or "\\" in value
+        or unicodedata.normalize("NFC", value) != value
+    ):
         return None
     pure = PurePosixPath(value)
-    if pure.is_absolute() or pure.as_posix() != value or "//" in value or any(part in ("", ".", "..") for part in pure.parts):
+    if (
+        pure.is_absolute()
+        or pure.as_posix() != value
+        or "//" in value
+        or any(part in ("", ".", "..") for part in pure.parts)
+    ):
         return None
     if value == _RECEIPT or any(ord(character) < 32 for character in value):
         return None
     path = Path(*pure.parts)
-    if legacy and path not in CORE_VENDORED_FILES and path not in PINNED_VENDORED_FILES and not (
-        (len(path.parts) >= 3 and path.parts[:2] == ("src", "rocs_cli"))
-        or (len(path.parts) >= 2 and path.parts[0] == "runtime")
+    if (
+        legacy
+        and path not in CORE_VENDORED_FILES
+        and path not in PINNED_VENDORED_FILES
+        and not (
+            (len(path.parts) >= 3 and path.parts[:2] == ("src", "rocs_cli"))
+            or (len(path.parts) >= 2 and path.parts[0] == "runtime")
+        )
     ):
         return None
     return path
@@ -135,7 +167,9 @@ def _safe_manifest_path(value: object, *, legacy: bool) -> Path | None:
 
 def _complete_regular_files(root: Path) -> list[Path]:
     files: list[Path] = []
-    for path in sorted(root.rglob("*"), key=lambda item: os.fsencode(item.relative_to(root).as_posix())):
+    for path in sorted(
+        root.rglob("*"), key=lambda item: os.fsencode(item.relative_to(root).as_posix())
+    ):
         rel = path.relative_to(root).as_posix()
         opened = os.lstat(path)
         mode = opened.st_mode
@@ -154,11 +188,16 @@ def _complete_regular_files(root: Path) -> list[Path]:
 
 def compute_expected_hashes(vendored_dir: Path) -> dict[str, str]:
     """Compatibility helper for legacy schema-1/2 fixtures."""
-    return {str(rel): sha256_file(vendored_dir / rel) for rel in iter_vendored_relpaths(vendored_dir)}
+    return {
+        str(rel): sha256_file(vendored_dir / rel) for rel in iter_vendored_relpaths(vendored_dir)
+    }
 
 
 def compute_complete_hashes(vendored_dir: Path) -> dict[str, str]:
-    return {rel.as_posix(): sha256_file(vendored_dir / rel) for rel in _complete_regular_files(vendored_dir)}
+    return {
+        rel.as_posix(): sha256_file(vendored_dir / rel)
+        for rel in _complete_regular_files(vendored_dir)
+    }
 
 
 def bundle_manifest_digest(receipt: dict[str, Any]) -> str:
@@ -201,7 +240,9 @@ def write_materialization_receipt(
     receipt = create_materialization_receipt(
         vendored_dir, upstream_version=upstream_version, source_commit=source_commit
     )
-    (vendored_dir / _RECEIPT).write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8")
+    (vendored_dir / _RECEIPT).write_text(
+        json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8"
+    )
     return receipt
 
 
@@ -224,7 +265,7 @@ def parse_vendored_hashes_bytes(raw: bytes) -> dict[str, Any]:
     return value
 
 
-def read_vendored_hashes(vendored_dir: Path) -> dict:
+def read_vendored_hashes(vendored_dir: Path) -> dict[str, Any]:
     path = vendored_dir / _RECEIPT
     if not path.exists():
         raise FileNotFoundError(str(path))
@@ -239,7 +280,9 @@ def verify_vendored_hashes(
         current_receipt = _read_private_bytes(receipt_path)
         if expected_receipt_bytes is not None and current_receipt != expected_receipt_bytes:
             return False, [f"invalid {_RECEIPT}: receipt changed before verification"]
-        verified_receipt = current_receipt if expected_receipt_bytes is None else expected_receipt_bytes
+        verified_receipt = (
+            current_receipt if expected_receipt_bytes is None else expected_receipt_bytes
+        )
         data = parse_vendored_hashes_bytes(verified_receipt)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         return False, [f"invalid {_RECEIPT}: {exc}"]
@@ -283,7 +326,10 @@ def verify_vendored_hashes(
             lines.append("invalid source_commit: expected current Git SHA-1 object id")
         if type(lock_digest) is not str or _HEX64_RE.fullmatch(lock_digest) is None:
             lines.append("invalid uv_lock_sha256")
-        if type(manifest_digest) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", manifest_digest) is None:
+        if (
+            type(manifest_digest) is not str
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", manifest_digest) is None
+        ):
             lines.append("invalid bundle_manifest_digest")
         else:
             try:
@@ -292,7 +338,10 @@ def verify_vendored_hashes(
                 lines.append(f"invalid bundle manifest preimage: {exc}")
             else:
                 if manifest_digest != actual_manifest_digest:
-                    lines.append(f"bundle manifest digest mismatch: expected={manifest_digest} got={actual_manifest_digest}")
+                    lines.append(
+                        f"bundle manifest digest mismatch: expected={manifest_digest} "
+                        f"got={actual_manifest_digest}"
+                    )
         lock_path = vendored_dir / "uv.lock"
         if lock_path.is_file() and not lock_path.is_symlink() and type(lock_digest) is str:
             try:
@@ -301,7 +350,9 @@ def verify_vendored_hashes(
                 lines.append(f"unreadable: uv.lock ({exc})")
             else:
                 if actual_lock != lock_digest:
-                    lines.append(f"uv.lock digest mismatch: expected={lock_digest} got={actual_lock}")
+                    lines.append(
+                        f"uv.lock digest mismatch: expected={lock_digest} got={actual_lock}"
+                    )
 
     actual_paths: set[str] = set()
     for path in sorted(vendored_dir.rglob("*")):

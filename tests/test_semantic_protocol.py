@@ -4,8 +4,9 @@ import json
 import os
 import unittest
 from copy import deepcopy
-from unittest.mock import patch
 from pathlib import Path
+from typing import Any, override
+from unittest.mock import patch
 
 from rocs_cli.semantic_protocol import (
     DOMAINS,
@@ -32,20 +33,21 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_ROOT = ROOT / "docs" / "project" / "semantic-discovery-v0"
 
 
-def _json(name: str) -> dict:
+def _json(name: str) -> dict[str, Any]:
     return json.loads((FIXTURE_ROOT / name).read_text("utf-8"))
 
 
-def _pointer(root: object, pointer: str) -> object:
-    value = root
+def _pointer(root: object, pointer: str) -> Any:
+    value: Any = root
     for raw in pointer.removeprefix("/").split("/") if pointer else []:
         key = raw.replace("~1", "/").replace("~0", "~")
-        value = value[int(key)] if isinstance(value, list) else value[key]  # type: ignore[index]
+        value = value[int(key)] if isinstance(value, list) else value[key]
     return value
 
 
 class SemanticProtocolTests(unittest.TestCase):
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         cls.golden = _json("golden-fixtures.json")
         cls.differential = _json("differential-fixtures.json")
@@ -59,7 +61,11 @@ class SemanticProtocolTests(unittest.TestCase):
         definitions = {"tool_identity": "toolIdentity"}
         for name, instance in self.golden["valid"].items():
             with self.subTest(name=name):
-                issues = validate_definition(instance, definitions[name]) if name in definitions else validate_protocol(instance)
+                issues = (
+                    validate_definition(instance, definitions[name])
+                    if name in definitions
+                    else validate_protocol(instance)
+                )
                 self.assertEqual(issues, [])
                 self.assertEqual(validate_invariants(instance, definitions.get(name)), [])
         self.assertEqual(verify_fixture_digests(self.golden), [])
@@ -68,9 +74,15 @@ class SemanticProtocolTests(unittest.TestCase):
         valid = self.golden["valid"]
         sources = {
             "caller_request": valid["request"],
-            "corpus_snapshot": {k: v for k, v in valid["corpus_snapshot"].items() if k != "corpus_snapshot_digest"},
+            "corpus_snapshot": {
+                k: v for k, v in valid["corpus_snapshot"].items() if k != "corpus_snapshot_digest"
+            },
             "tool_identity": {k: v for k, v in valid["tool_identity"].items() if k != "digest"},
-            "effective_execution": {k: v for k, v in valid["effective_execution"].items() if k != "effective_execution_digest"},
+            "effective_execution": {
+                k: v
+                for k, v in valid["effective_execution"].items()
+                if k != "effective_execution_digest"
+            },
             "result": {k: v for k, v in valid["result"].items() if k != "result_digest"},
             "pack": {k: v for k, v in valid["pack"].items() if k != "pack_digest"},
         }
@@ -86,10 +98,17 @@ class SemanticProtocolTests(unittest.TestCase):
             issues = validate_protocol(instance)
             tuples = {(issue.instance_path, issue.keyword) for issue in issues}
             with self.subTest(case=fixture["case"]):
-                self.assertIn((fixture["expected_instance_path"], fixture["expected_keyword"]), tuples)
+                self.assertIn(
+                    (fixture["expected_instance_path"], fixture["expected_keyword"]), tuples
+                )
                 expected_params = fixture.get("expected_params")
                 if expected_params:
-                    match = next(issue for issue in issues if (issue.instance_path, issue.keyword) == (fixture["expected_instance_path"], fixture["expected_keyword"]))
+                    match = next(
+                        issue
+                        for issue in issues
+                        if (issue.instance_path, issue.keyword)
+                        == (fixture["expected_instance_path"], fixture["expected_keyword"])
+                    )
                     self.assertEqual(match.params, expected_params)
 
     def test_golden_schema_invalid_baseline_is_rejected(self) -> None:
@@ -98,11 +117,11 @@ class SemanticProtocolTests(unittest.TestCase):
                 self.assertNotEqual(validate_protocol(fixture["instance"]), [])
 
     def test_every_invariant_invalid_fixture_drives_its_declared_execution(self) -> None:
-        def resolve(ref: str) -> object:
+        def resolve(ref: str) -> Any:
             self.assertTrue(ref.startswith("golden-fixtures.json#"))
             return deepcopy(_pointer(self.golden, ref.split("#", 1)[1]))
 
-        def apply(target: object, operation: dict) -> None:
+        def apply(target: object, operation: dict[str, Any]) -> None:
             path, _, leaf = operation["path"].rpartition("/")
             parent = _pointer(target, path)
             if operation["op"] == "reverse":
@@ -131,11 +150,21 @@ class SemanticProtocolTests(unittest.TestCase):
                     continue
                 instance = resolve(execution["base_ref"])
                 request = resolve(execution["request_ref"]) if "request_ref" in execution else None
-                eligible = resolve(execution["eligible_candidates_ref"]) if "eligible_candidates_ref" in execution else None
-                targets = {"instance": instance, "request": request, "eligible_candidates": eligible}
+                eligible = (
+                    resolve(execution["eligible_candidates_ref"])
+                    if "eligible_candidates_ref" in execution
+                    else None
+                )
+                targets = {
+                    "instance": instance,
+                    "request": request,
+                    "eligible_candidates": eligible,
+                }
                 for operation in execution["operations"]:
                     apply(targets[operation["target"]], operation)
-                failures = validate_invariants(instance, request=request, eligible_candidates=eligible)
+                failures = validate_invariants(
+                    instance, request=request, eligible_candidates=eligible
+                )
                 self.assertIn(fixture["expected_invariant"], failures)
         self.assertEqual(executed, {x["case"] for x in self.differential["invariant_invalid"]})
 
@@ -155,7 +184,11 @@ class SemanticProtocolTests(unittest.TestCase):
 
     def test_strict_json_error_hashing_boundary(self) -> None:
         for case in self.differential["error_hashing"]:
-            raw = json.dumps(case["raw_json"], separators=(",", ":")).encode() if "raw_json" in case else bytes.fromhex(case["raw_utf8_hex"])
+            raw = (
+                json.dumps(case["raw_json"], separators=(",", ":")).encode()
+                if "raw_json" in case
+                else bytes.fromhex(case["raw_utf8_hex"])
+            )
             value, digest = caller_request_identity(raw)
             with self.subTest(case=case["case"]):
                 self.assertEqual(digest, case["expected_caller_request_digest"])
@@ -192,14 +225,32 @@ class SemanticProtocolTests(unittest.TestCase):
                 self.assertEqual(lexical_tokens(fixture["raw"]), fixture["expected_tokens"])
 
         ordering = {case["case"]: case for case in self.differential["ordering_cases"]}
-        candidates = sorted(ordering["candidate_total_order"]["input"], key=lambda x: (-x["score"], x["ont_id"].encode(), 0 if x["kind"] == "concept" else 1))
-        self.assertEqual([f"{x['ont_id']}:{x['kind']}" for x in candidates], ordering["candidate_total_order"]["expected_order"])
-        refs = sorted(ordering["resolved_ref_tie_break"]["input"], key=lambda x: (x["layer_order"], x["layer"].encode(), x["locator"].encode()))
-        self.assertEqual([f"{x['layer']}:{x['locator']}" for x in refs], ordering["resolved_ref_tie_break"]["expected_order"])
+        candidates = sorted(
+            ordering["candidate_total_order"]["input"],
+            key=lambda x: (-x["score"], x["ont_id"].encode(), 0 if x["kind"] == "concept" else 1),
+        )
+        self.assertEqual(
+            [f"{x['ont_id']}:{x['kind']}" for x in candidates],
+            ordering["candidate_total_order"]["expected_order"],
+        )
+        refs = sorted(
+            ordering["resolved_ref_tie_break"]["input"],
+            key=lambda x: (x["layer_order"], x["layer"].encode(), x["locator"].encode()),
+        )
+        self.assertEqual(
+            [f"{x['layer']}:{x['locator']}" for x in refs],
+            ordering["resolved_ref_tie_break"]["expected_order"],
+        )
         pack_case = ordering["pack_document_order"]
-        root, *rest = pack_case["expected_order"]
+        root, *_rest = pack_case["expected_order"]
         scrambled = pack_case["input"]
-        actual = [root] + sorted((x for x in scrambled if x != root), key=lambda x: (0 if x.endswith(":concept") else 1, x.rsplit(":", 1)[0].encode()))
+        actual = [
+            root,
+            *sorted(
+                (x for x in scrambled if x != root),
+                key=lambda x: (0 if x.endswith(":concept") else 1, x.rsplit(":", 1)[0].encode()),
+            ),
+        ]
         self.assertEqual(actual, pack_case["expected_order"])
 
         metamorphic = {case["case"]: case for case in self.differential["metamorphic"]}
@@ -207,12 +258,23 @@ class SemanticProtocolTests(unittest.TestCase):
         entries = {x["logical_path"]: x for x in self.golden["valid"]["corpus_snapshot"]["entries"]}
         snapshot = deepcopy(self.golden["valid"]["corpus_snapshot"])
         snapshot["entries"] = [entries[path] for path in enumeration["input_logical_paths"]]
-        snapshot["entries"].sort(key=lambda x: (x["layer_order"], x["logical_path"].encode(), x["kind"]))
-        self.assertEqual([x["logical_path"] for x in snapshot["entries"]], enumeration["expected_canonical_order"])
+        snapshot["entries"].sort(
+            key=lambda x: (x["layer_order"], x["logical_path"].encode(), x["kind"])
+        )
+        self.assertEqual(
+            [x["logical_path"] for x in snapshot["entries"]],
+            enumeration["expected_canonical_order"],
+        )
         self.assertEqual(object_digest("corpus_snapshot", snapshot), enumeration["expected_digest"])
-        self.assertEqual(project_evidence(metamorphic["evidence_projection"]["input"]), metamorphic["evidence_projection"]["expected"])
+        self.assertEqual(
+            project_evidence(metamorphic["evidence_projection"]["input"]),
+            metamorphic["evidence_projection"]["expected"],
+        )
         top_k = metamorphic["top_k_monotonicity"]
-        ranked = [{"ont_id": ont_id, "score": len(top_k["full_order"]) - index} for index, ont_id in enumerate(reversed(list(reversed(top_k["full_order"]))))]
+        ranked = [
+            {"ont_id": ont_id, "score": len(top_k["full_order"]) - index}
+            for index, ont_id in enumerate(reversed(list(reversed(top_k["full_order"]))))
+        ]
         ordered_ids = [x["ont_id"] for x in sorted(ranked, key=lambda x: -x["score"])]
         self.assertEqual([ordered_ids[:k] for k in top_k["k_values"]], top_k["expected_prefixes"])
         locale = metamorphic["locale_environment_invariance"]
@@ -225,18 +287,28 @@ class SemanticProtocolTests(unittest.TestCase):
         self.assertEqual(normalized, [locale["expected_normalized"]] * len(normalized))
         self.assertEqual(len(set(digests)), 1)
         drift = metamorphic["one_byte_identity_drift"]
-        document_digests = [document_digest(bytes.fromhex(drift[key])) for key in ("raw_a_hex", "raw_b_hex")]
+        document_digests = [
+            document_digest(bytes.fromhex(drift[key])) for key in ("raw_a_hex", "raw_b_hex")
+        ]
         snapshot_digests = []
         for digest in document_digests:
             changed = deepcopy(self.golden["valid"]["corpus_snapshot"])
             changed["entries"][1]["document_digest"] = digest
             snapshot_digests.append(object_digest("corpus_snapshot", changed))
-        self.assertEqual(document_digests[0] == document_digests[1], drift["expected_document_digest_equal"])
-        self.assertEqual(snapshot_digests[0] == snapshot_digests[1], drift["expected_corpus_snapshot_digest_equal"])
+        self.assertEqual(
+            document_digests[0] == document_digests[1], drift["expected_document_digest_equal"]
+        )
+        self.assertEqual(
+            snapshot_digests[0] == snapshot_digests[1],
+            drift["expected_corpus_snapshot_digest_equal"],
+        )
         equivalent = metamorphic["equivalent_canonical_requests"]
         reordered = dict(reversed(list(equivalent["request_b"].items())))
         self.assertEqual(jcs_bytes(equivalent["request_a"]), jcs_bytes(reordered))
-        self.assertEqual(object_digest("caller_request", equivalent["request_a"]), object_digest("caller_request", reordered))
+        self.assertEqual(
+            object_digest("caller_request", equivalent["request_a"]),
+            object_digest("caller_request", reordered),
+        )
         self.assertEqual(set(metamorphic), {x["case"] for x in self.differential["metamorphic"]})
 
     def test_adversarial_cross_field_checks_fail_closed(self) -> None:
@@ -276,10 +348,14 @@ class SemanticProtocolTests(unittest.TestCase):
         result = deepcopy(valid["result"])
         result["retrieval"] = "ambiguous_equivalence"
         result["result_digest"] = object_digest("result", result)
-        self.assertIn("ambiguous equivalence cardinality", validate_invariants(result, eligible_count=1))
+        self.assertIn(
+            "ambiguous equivalence cardinality", validate_invariants(result, eligible_count=1)
+        )
 
         result = deepcopy(valid["result"])
-        result["candidates"][0]["evidence"].append({"field": "anti_example", "rule": "anti_token", "query_term": "Ä"})
+        result["candidates"][0]["evidence"].append(
+            {"field": "anti_example", "rule": "anti_token", "query_term": "Ä"}
+        )
         result["result_digest"] = object_digest("result", result)
         self.assertIn("canonical evidence query term", validate_invariants(result))
 
@@ -291,7 +367,18 @@ class SemanticProtocolTests(unittest.TestCase):
     def test_unknown_digest_domain_and_nonlocal_schema_never_resolve(self) -> None:
         with self.assertRaises(ProtocolError):
             domain_digest("https://remote.invalid/schema", b"payload")
-        self.assertEqual(set(DOMAINS), {"caller_request", "corpus_snapshot", "document", "tool_identity", "effective_execution", "result", "pack"})
+        self.assertEqual(
+            set(DOMAINS),
+            {
+                "caller_request",
+                "corpus_snapshot",
+                "document",
+                "tool_identity",
+                "effective_execution",
+                "result",
+                "pack",
+            },
+        )
 
 
 if __name__ == "__main__":

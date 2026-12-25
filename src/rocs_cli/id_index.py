@@ -12,8 +12,10 @@ def _path_in_layer(doc: OntDoc) -> str:
     return doc.path.name
 
 
-def build_id_index(*, concepts: dict[str, OntDoc], relations: dict[str, OntDoc]) -> dict:
-    items: list[dict] = []
+def build_id_index(
+    *, concepts: dict[str, OntDoc], relations: dict[str, OntDoc]
+) -> dict[str, object]:
+    items: list[dict[str, object]] = []
     for cid, cdoc in concepts.items():
         items.append(
             {
@@ -39,4 +41,3 @@ def build_id_index(*, concepts: dict[str, OntDoc], relations: dict[str, OntDoc])
 
     items.sort(key=lambda x: str(x.get("id") or ""))
     return {"schema_version": 1, "items": items}
-

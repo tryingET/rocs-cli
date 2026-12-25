@@ -8,6 +8,9 @@ read_when:
 
 ## [Unreleased]
 
+### Changed
+- AK 11718 raises the Python minimum to 3.14, including the system interpreter for newly generated consumer wrappers. Semantic discovery and routing keep Unicode 15.0 behavior with bundled tables. Existing Python 3.12 receipts remain readable, but new receipts require the updated validators. Source CI now enforces the pinned Python lane and fresh lock; the lock updates Pygments to 2.21.0 (GHSA-5239-wwwm-4pmq).
+
 ## [0.4.7] - 2026-10-03
 
 ### Breaking artifact simplification before 1.0

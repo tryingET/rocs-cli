@@ -5,7 +5,15 @@ import hashlib
 import json
 import unittest
 from pathlib import Path
+from typing import override
 
+from rocs_cli.semantic_release_conformance import verify_golden_corpus
+from rocs_cli.semantic_release_models import (
+    CheckedAcquisitionObject,
+    CheckedCoordinate,
+    CheckedReleaseObject,
+    CheckedRollbackObject,
+)
 from rocs_cli.semantic_release_protocol import (
     EXPECTED_PROTOCOL_TYPES,
     LIVE_ACQUISITION_IMPLEMENTED,
@@ -23,10 +31,6 @@ from rocs_cli.semantic_release_protocol import (
     validate_object,
     validate_protocol,
 )
-from rocs_cli.semantic_release_conformance import verify_golden_corpus
-from rocs_cli.semantic_release_models import (
-    CheckedAcquisitionObject, CheckedCoordinate, CheckedReleaseObject, CheckedRollbackObject,
-)
 from rocs_cli.semantic_release_schema import SCHEMA_BYTE_LENGTH, SCHEMA_SHA256, schema_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +39,7 @@ PACKET = ROOT / "docs" / "project" / "semantic-release-v0"
 
 class SemanticReleaseRuntimeTests(unittest.TestCase):
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         cls.golden = json.loads((PACKET / "golden-fixtures.json").read_text(encoding="utf-8"))
         cls.normative_schema = (PACKET / "protocol.schema.json").read_bytes()
@@ -55,7 +60,7 @@ class SemanticReleaseRuntimeTests(unittest.TestCase):
         self.assertEqual(len(second["oneOf"]), EXPECTED_PROTOCOL_TYPES)
         self.assertGreater(len(second["$defs"]), EXPECTED_PROTOCOL_TYPES)
         with self.assertRaises(TypeError):
-            schema_definitions()["future"] = "future"  # type: ignore[index]
+            schema_definitions()["future"] = "future"  # ty: ignore[invalid-assignment]
 
     def test_all_golden_objects_validate_and_recompute(self) -> None:
         self.assertEqual(len(self.golden["records"]), 122)
@@ -64,7 +69,12 @@ class SemanticReleaseRuntimeTests(unittest.TestCase):
             with self.subTest(record=record["name"]):
                 validated = validate_object(record["instance"])
                 self.assertEqual(validated.computed_digest, record["digest"])
-                self.assertEqual(validated.canonical_bytes.decode(), record["canonical_preimage"] if record["omitted_field"] is None else jcs_bytes(record["instance"]).decode())
+                self.assertEqual(
+                    validated.canonical_bytes.decode(),
+                    record["canonical_preimage"]
+                    if record["omitted_field"] is None
+                    else jcs_bytes(record["instance"]).decode(),
+                )
 
     def test_raw_preimages_use_registered_closed_domains(self) -> None:
         for record in self.golden["raw_preimages"]:
@@ -83,7 +93,7 @@ class SemanticReleaseRuntimeTests(unittest.TestCase):
         first["schema"] = "mutated"
         self.assertEqual(validated.to_value(), instance)
         with self.assertRaises((AttributeError, TypeError)):
-            validated.schema = "mutated"  # type: ignore[misc]
+            validated.schema = "mutated"  # ty: ignore[invalid-assignment]
         malformed = CheckedReleaseObject("x", "x", b"[]", "sha256:" + "0" * 64)
         with self.assertRaisesRegex(ValueError, "not an object"):
             malformed.to_value()
@@ -97,19 +107,34 @@ class SemanticReleaseRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.live_acquisition_implemented)
         self.assertEqual(runtime.capabilities, RUNTIME_CAPABILITIES)
         for forbidden in (
-            "acquire", "publish", "withdraw", "revoke", "materialize", "activate",
-            "deliver", "rollback", "execute", "run", "spawn",
+            "acquire",
+            "publish",
+            "withdraw",
+            "revoke",
+            "materialize",
+            "activate",
+            "deliver",
+            "rollback",
+            "execute",
+            "run",
+            "spawn",
         ):
             self.assertFalse(hasattr(runtime, forbidden), forbidden)
 
     def test_typed_checked_models_cover_authority_families(self) -> None:
-        by_schema = {record["instance"]["schema"]: record["instance"] for record in self.golden["records"]}
-        self.assertIsInstance(validate_object(by_schema["semantic-release-coordinate.v0"]), CheckedCoordinate)
+        by_schema = {
+            record["instance"]["schema"]: record["instance"] for record in self.golden["records"]
+        }
+        self.assertIsInstance(
+            validate_object(by_schema["semantic-release-coordinate.v0"]), CheckedCoordinate
+        )
         self.assertIsInstance(
             validate_object(by_schema["semantic-authority-acquisition-config.v0"]),
             CheckedAcquisitionObject,
         )
-        self.assertIsInstance(validate_object(by_schema["semantic-rollback-receipt.v0"]), CheckedRollbackObject)
+        self.assertIsInstance(
+            validate_object(by_schema["semantic-rollback-receipt.v0"]), CheckedRollbackObject
+        )
 
     def test_strict_json_rejects_ambiguous_or_non_ijson_bytes(self) -> None:
         rejected = (
@@ -122,7 +147,7 @@ class SemanticReleaseRuntimeTests(unittest.TestCase):
             b'"\\ud800"',
             '"é"'.encode(),
             b'"\\ufdd0"',
-            b'\xff',
+            b"\xff",
         )
         for raw in rejected:
             with self.subTest(raw=raw), self.assertRaises(SemanticReleaseProtocolError):
@@ -141,12 +166,17 @@ class SemanticReleaseRuntimeTests(unittest.TestCase):
             jcs_bytes({"x": 1.5})
 
     def test_closed_schema_rejects_unknown_missing_and_wrong_typed_fields(self) -> None:
-        coordinate = copy.deepcopy(next(
-            record["instance"] for record in self.golden["records"]
-            if record["instance"]["schema"] == "semantic-release-coordinate.v0"
-        ))
+        coordinate = copy.deepcopy(
+            next(
+                record["instance"]
+                for record in self.golden["records"]
+                if record["instance"]["schema"] == "semantic-release-coordinate.v0"
+            )
+        )
         coordinate["unexpected"] = True
-        self.assertIn("additionalProperties", {issue.keyword for issue in validate_protocol(coordinate)})
+        self.assertIn(
+            "additionalProperties", {issue.keyword for issue in validate_protocol(coordinate)}
+        )
         coordinate.pop("unexpected")
         coordinate.pop("namespace")
         self.assertIn("required", {issue.keyword for issue in validate_protocol(coordinate)})
@@ -170,35 +200,50 @@ class SemanticReleaseRuntimeTests(unittest.TestCase):
             computed_object_digest(record)
 
     def test_nested_digest_mismatch_survives_recomputed_outer_digest(self) -> None:
-        record = copy.deepcopy(next(
-            item["instance"] for item in self.golden["records"]
-            if item["name"] == "authority_acquisition_config"
-        ))
+        record = copy.deepcopy(
+            next(
+                item["instance"]
+                for item in self.golden["records"]
+                if item["name"] == "authority_acquisition_config"
+            )
+        )
         record["pins"][0]["capability_pin_digest"] = "sha256:" + "0" * 64
         record["authority_acquisition_config_digest"] = computed_object_digest(record)
         with self.assertRaisesRegex(SemanticReleaseProtocolError, "digest mismatch"):
             validate_object(record)
 
     def test_derived_action_change_and_freshness_digests_fail_closed(self) -> None:
-        approval = copy.deepcopy(next(
-            item["instance"] for item in self.golden["records"] if item["name"] == "owner_approval"
-        ))
+        approval = copy.deepcopy(
+            next(
+                item["instance"]
+                for item in self.golden["records"]
+                if item["name"] == "owner_approval"
+            )
+        )
         approval["action_digest"] = "sha256:" + "0" * 64
         approval["owner_approval_digest"] = computed_object_digest(approval)
         with self.assertRaisesRegex(SemanticReleaseProtocolError, "derived action"):
             validate_object(approval)
 
-        override = copy.deepcopy(next(
-            item["instance"] for item in self.golden["records"] if item["name"] == "compatibility_override"
-        ))
+        override = copy.deepcopy(
+            next(
+                item["instance"]
+                for item in self.golden["records"]
+                if item["name"] == "compatibility_override"
+            )
+        )
         override["change_digest"] = "sha256:" + "0" * 64
         override["compatibility_override_digest"] = computed_object_digest(override)
         with self.assertRaisesRegex(SemanticReleaseProtocolError, "derived compatibility"):
             validate_object(override)
 
-        snapshot = copy.deepcopy(next(
-            item["instance"] for item in self.golden["records"] if item["name"] == "authority_snapshot"
-        ))
+        snapshot = copy.deepcopy(
+            next(
+                item["instance"]
+                for item in self.golden["records"]
+                if item["name"] == "authority_snapshot"
+            )
+        )
         receipt = snapshot["store_read_receipts"][0]
         receipt["freshness_cas_token_digest"] = "sha256:" + "0" * 64
         receipt["owner_store_read_receipt_digest"] = computed_object_digest(receipt)
@@ -217,7 +262,9 @@ class SemanticReleaseRuntimeTests(unittest.TestCase):
             "semantic-publication-recovery-state-receipt.v0",
             "semantic-publication-status-transition.v0",
         }
-        records = [record for record in self.golden["records"] if record["instance"]["schema"] in special]
+        records = [
+            record for record in self.golden["records"] if record["instance"]["schema"] in special
+        ]
         self.assertGreaterEqual(len(records), 2)
         for record in records:
             with self.subTest(record=record["name"]):

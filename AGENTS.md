@@ -21,9 +21,10 @@ Local dev:
 - `uv run --frozen python -m rocs_cli --help`
 - `./scripts/ci/full.sh`: the acceptance gate (full test suite under the pinned runtimes, including the README↔CLI wiring check)
 - `uv run --frozen python -m unittest discover -s tests -p 'test_*.py' -q`: quick run with the system Node
-- Runtime pins: Python 3.12 is pinned by `.python-version`; the exact Node the Decision 85 conformance tests require is pinned in `scripts/tool_versions.json`. `scripts/ci/full.sh` provisions that Node itself via `scripts/ensure-node.sh` (verified nodejs.org download, cached under `~/.cache/rocs/node`), so it passes regardless of the system Node. A bare `unittest` run uses the system Node, and the conformance tests fail if it differs from the pin. To move Node on purpose, change the pin and run the gate.
+- Source CI requires uv 0.12.17 on `PATH` and Python 3.14.x (`.python-version`). It rejects stale locks and uv configuration warnings, then runs locked Ruff lint and format checks, ty and pytest. See `docs/engineering.local.md` for scope.
+- `scripts/tool_versions.json` pins uv and the Decision 85 Node runtime. `scripts/ensure-node.sh` provisions the latter for CI (verified nodejs.org download cached under `~/.cache/rocs/node`). The quick run uses the system Node and fails conformance if it differs.
 - Optional YAML CLI tooling (`yq`): `uv sync --extra tooling && uv run --frozen --extra tooling yq --version`
-- Release version (SemVer): `uv run --frozen python -m rocs_cli release plan|apply --version <version>`
+- Release version (SemVer): `uv run --frozen python -m rocs_cli release plan|apply --version <version>`. After apply, refresh and synchronize locks and bootstrap metadata as described in `docs/engineering.local.md`.
 
 Agent/operator use:
 - Do not assume `rocs` is installed on `PATH`. In this checkout use `uv run --frozen python -m rocs_cli ...`.

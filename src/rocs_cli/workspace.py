@@ -4,10 +4,10 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import urlparse
 
 from rocs_cli.errors import RocsCliError
-
 
 # Git exports repository-local variables while running hooks. Those variables
 # override `git -C <foreign-repo>` unless they are removed from the child
@@ -109,7 +109,7 @@ def _project_path_from_remote_url(remote_url: str) -> str | None:
     if "://" not in raw:
         m = _SCP_LIKE_RE.match(raw)
         if m:
-            path = m.group("path").lstrip("/")
+            path = str(m.group("path")).lstrip("/")
             if path.endswith(".git"):
                 path = path[: -len(".git")]
             return path or None
@@ -128,7 +128,11 @@ def pick_workspace_repo_root(
     *,
     require_origin_match: bool = True,
 ) -> Path | None:
-    existing = [p for p in workspace_repo_candidates(workspace_root, project_path) if p.exists() and p.is_dir()]
+    existing = [
+        p
+        for p in workspace_repo_candidates(workspace_root, project_path)
+        if p.exists() and p.is_dir()
+    ]
     if not existing:
         return None
 
@@ -161,7 +165,11 @@ def pick_workspace_repo_root(
     raise RocsCliError(
         kind="config",
         message=f"workspace mapping is ambiguous for {project_path!r} under {workspace_root}",
-        details={"workspace_root": str(workspace_root), "project_path": project_path, "candidates": [str(p) for p in matching]},
+        details={
+            "workspace_root": str(workspace_root),
+            "project_path": project_path,
+            "candidates": [str(p) for p in matching],
+        },
     )
 
 
@@ -172,8 +180,9 @@ def origin_matches_project_path(repo_root: Path, project_path: str) -> bool:
 
 def workspace_repo_exists(workspace_root: Path, project_path: str) -> bool:
     """Test helper: true if a workspace repo directory exists (git or not)."""
-    return any(p.exists() and p.is_dir() for p in workspace_repo_candidates(workspace_root, project_path))
-
+    return any(
+        p.exists() and p.is_dir() for p in workspace_repo_candidates(workspace_root, project_path)
+    )
 
 
 def _git(repo_root: Path, args: list[str]) -> str | None:
@@ -191,7 +200,9 @@ def _git(repo_root: Path, args: list[str]) -> str | None:
             env=env,
         )
     except FileNotFoundError as e:
-        raise RocsCliError(kind="config", message="git is required for workspace ref checks but was not found") from e
+        raise RocsCliError(
+            kind="config", message="git is required for workspace ref checks but was not found"
+        ) from e
     if r.returncode != 0:
         return None
     return (r.stdout or "").strip()
@@ -231,17 +242,26 @@ def _holds_nested_repo(repo_root: Path, subpath: str) -> bool:
 
 
 def _reads_committed_bytes(repo_root: Path, subpath: str) -> bool:
-    """True when the working files rocs reads for the layer are exactly the checkout's committed ones.
+    """True when the layer files rocs reads match the committed files.
 
     `git status` cannot see ignored paths or into a nested repository, so a clean status alone
     does not prove that the files read are the committed tree (AK 6329).
     """
     if _holds_nested_repo(repo_root, subpath):
         return False
-    status = _git(repo_root, ["status", "--porcelain", "--untracked-files=all", "--", subpath or "."])
+    status = _git(
+        repo_root, ["status", "--porcelain", "--untracked-files=all", "--", subpath or "."]
+    )
     ignored = _git(
         repo_root,
-        ["status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--", *_layer_read_paths(subpath)],
+        [
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignored=matching",
+            "--",
+            *_layer_read_paths(subpath),
+        ],
     )
     return status == "" and ignored == ""
 
@@ -256,12 +276,18 @@ def workspace_gitlink(repo_root: Path, commit: str, subpath: str) -> str | None:
     return None
 
 
-def workspace_ref_binding(repo_root: Path, commit: str, subpath: str) -> dict | None:
-    """Where the exact ontology tree of `commit` can be read, or None if `commit` has no layer to read.
+class WorkspaceRefBinding(TypedDict):
+    tree: str
+    head_tree: str | None
+    in_place: bool
+
+
+def workspace_ref_binding(repo_root: Path, commit: str, subpath: str) -> WorkspaceRefBinding | None:
+    """Locate the exact ontology tree of `commit`, or return None for an absent layer.
 
     None means the clone has no committed tree for the ontology or for its `src`, so strict mode has
     no bytes to bind. `in_place` is true when the checkout's committed ontology tree equals it and
-    the files read for the layer are exactly those bytes; otherwise the tree is read from a snapshot.
+    the files read for the layer are exactly those bytes; otherwise read from a snapshot.
     """
     tree = _tree_id(repo_root, _tree_spec(commit, subpath))
     src = f"{subpath}/src" if subpath else "src"
@@ -286,7 +312,9 @@ def workspace_ref_snapshot(repo_root: Path, commit: str, subpath: str, tree: str
     from rocs_cli.cache import cache_dir
 
     if not _HEX40.fullmatch(commit) or not _HEX40.fullmatch(tree):
-        raise RocsCliError(kind="config", message="workspace ref snapshot needs full commit and tree ids")
+        raise RocsCliError(
+            kind="config", message="workspace ref snapshot needs full commit and tree ids"
+        )
     root = cache_dir() / "workspace-ref-snapshots"
     dest = root / tree
     marker = dest / _SNAPSHOT_MARKER
@@ -299,9 +327,11 @@ def workspace_ref_snapshot(repo_root: Path, commit: str, subpath: str, tree: str
     if subpath:
         args += ["--", subpath]
     try:
-        archive = subprocess.run(args, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        archive = subprocess.run(args, check=False, capture_output=True, env=env)
     except FileNotFoundError as e:
-        raise RocsCliError(kind="config", message="git is required for workspace ref snapshots but was not found") from e
+        raise RocsCliError(
+            kind="config", message="git is required for workspace ref snapshots but was not found"
+        ) from e
     if archive.returncode != 0:
         raise RocsCliError(
             kind="not_found",

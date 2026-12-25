@@ -5,26 +5,46 @@ requires a newly created, explicitly named sandbox and a permanent marker with
 ``production_authorized=false``.  It proves append-only history, CAS, receipts,
 and recovery mechanics without issuing or executing Decision 53 owner actions.
 """
+
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import os
-import stat
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from rocs_cli.semantic_release_models import CheckedReleaseObject
 from rocs_cli.semantic_release_protocol import jcs_bytes, strict_json_loads, validate_object
 from rocs_cli.semantic_release_transaction_io import (
-    DEFAULT_DEADLINE_MS, MAX_ENTRIES, SANDBOX_PREFIX, _ALLOWED_FAULTS,
-    BlockedRecordError, CasMismatchError, EffectIndeterminateError, ReplayError,
-    SandboxTransactionError, _closed_digest_list, _deadline, _digest, _fsync_dir,
-    _hex_digest, _read_bounded, _read_json, _remove_tree, _replace, _require_keys, _valid_digest,
+    _ALLOWED_FAULTS,
+    DEFAULT_DEADLINE_MS,
+    SANDBOX_PREFIX,
+    BlockedRecordError,
+    CasMismatchError,
+    EffectIndeterminateError,
+    ReplayError,
+    SandboxTransactionError,
+    _closed_digest_list,
+    _deadline,
+    _digest,
+    _fsync_dir,
+    _hex_digest,
+    _read_bounded,
+    _read_json,
+    _remove_tree,
+    _replace,
+    _require_keys,
+    _SandboxLayout,
+    _valid_digest,
     _write_exclusive,
 )
+from rocs_cli.semantic_release_transaction_io import (
+    MAX_ENTRIES as MAX_ENTRIES,
+)
+
 
 @dataclass(frozen=True)
 class SandboxTransaction:
@@ -58,22 +78,8 @@ class RecoveryResult:
     transaction_digest: str | None
 
 
-class SemanticReleaseSandboxStore:
+class SemanticReleaseSandboxStore(_SandboxLayout):
     """One explicitly disposable append-only CAS store."""
-
-    def __init__(self, root: Path, *, deadline_ms: int = DEFAULT_DEADLINE_MS) -> None:
-        self.root = root.resolve(strict=True)
-        self.deadline_ms = deadline_ms
-        self.active_root = self.root / "active"
-        self.history_root = self.root / "history"
-        self.receipt_root = self.root / "receipts"
-        self.staging_root = self.root / "staging"
-        self.marker_path = self.root / "SANDBOX.json"
-        self.head_path = self.active_root / "head.json"
-        self.journal_path = self.root / "pending.json"
-        self.lock_path = self.root / "lock"
-        self._verify_layout()
-        self._dir_fds = self._open_directory_anchors()
 
     @classmethod
     def create(
@@ -83,7 +89,7 @@ class SemanticReleaseSandboxStore:
         revoked_record_digests: Iterable[str] = (),
         superseded_record_digests: Iterable[str] = (),
         deadline_ms: int = DEFAULT_DEADLINE_MS,
-    ) -> "SemanticReleaseSandboxStore":
+    ) -> SemanticReleaseSandboxStore:
         root = root.absolute()
         if not root.name.startswith(SANDBOX_PREFIX):
             raise SandboxTransactionError(f"sandbox name must start with {SANDBOX_PREFIX}")
@@ -102,21 +108,16 @@ class SemanticReleaseSandboxStore:
                 "production_authorized": False,
                 "blocked_record_digests": blocked,
             }
-            marker = {**marker_body, "marker_digest": _digest("rocs.semantic-release-sandbox.v0", marker_body)}
+            marker = {
+                **marker_body,
+                "marker_digest": _digest("rocs.semantic-release-sandbox.v0", marker_body),
+            }
             _write_exclusive(root / "SANDBOX.json", jcs_bytes(marker))
             _write_exclusive(root / "lock", b"")
         except BaseException:
             _remove_tree(root)
             raise
         return cls(root, deadline_ms=deadline_ms)
-
-    def topology(self) -> dict[str, Path]:
-        return {
-            "active": self.active_root,
-            "history": self.history_root,
-            "receipts": self.receipt_root,
-            "staging": self.staging_root,
-        }
 
     def current_head(self) -> dict[str, Any] | None:
         deadline = _deadline(self.deadline_ms)
@@ -130,10 +131,19 @@ class SemanticReleaseSandboxStore:
         if not path.exists():
             return None
         head = _read_json(path)
-        _require_keys(head, {
-            "schema", "revision", "record_schema", "record_digest", "prior_head_digest",
-            "transaction_digest", "production_authorized", "head_digest",
-        })
+        _require_keys(
+            head,
+            {
+                "schema",
+                "revision",
+                "record_schema",
+                "record_digest",
+                "prior_head_digest",
+                "transaction_digest",
+                "production_authorized",
+                "head_digest",
+            },
+        )
         body = {key: value for key, value in head.items() if key != "head_digest"}
         if (
             head["schema"] != "rocs-semantic-release-sandbox-head.v0"
@@ -172,17 +182,20 @@ class SemanticReleaseSandboxStore:
             history_published = False
             try:
                 _write_exclusive(stage, transaction.record.canonical_bytes)
-                self._verify_anchors(); self._check(deadline, "after staging")
+                self._verify_anchors()
+                self._check(deadline, "after staging")
                 if fault == "before_journal":
                     raise SandboxTransactionError("injected before journal")
                 self._verify_anchors()
                 _write_exclusive(self._anchor("root", "pending.json"), jcs_bytes(journal))
-                self._verify_anchors(); self._check(deadline, "after journal")
+                self._verify_anchors()
+                self._check(deadline, "after journal")
                 if fault == "after_journal":
                     raise SandboxTransactionError("injected after journal")
                 self._verify_anchors()
                 _replace(self._anchor("active", "head.json"), jcs_bytes(new_head))
-                self._verify_anchors(); self._check(deadline, "after head")
+                self._verify_anchors()
+                self._check(deadline, "after head")
                 if fault == "process_exit_after_head":
                     os._exit(91)
                 if fault == "after_head":
@@ -191,25 +204,28 @@ class SemanticReleaseSandboxStore:
                 os.link(stage, history, follow_symlinks=False)
                 history_published = True
                 _fsync_dir(self._anchor("history"))
-                self._verify_anchors(); self._check(deadline, "after history")
+                self._verify_anchors()
+                self._check(deadline, "after history")
                 if fault == "process_exit_after_history":
                     os._exit(92)
                 if fault == "after_history":
                     raise EffectIndeterminateError("history committed; recovery required")
                 self._verify_anchors()
                 _write_exclusive(receipt, jcs_bytes(receipt_value))
-                self._verify_anchors(); self._check(deadline, "after receipt")
+                self._verify_anchors()
+                self._check(deadline, "after receipt")
                 if fault == "after_receipt":
                     raise EffectIndeterminateError("receipt committed; recovery required")
                 self._verify_anchors()
                 self._cleanup_pending(stage)
-                self._verify_anchors(); self._check(deadline, "after cleanup")
+                self._verify_anchors()
+                self._check(deadline, "after cleanup")
                 return receipt_value
             except EffectIndeterminateError:
                 raise
-            except BaseException:
+            except BaseException as exc:
                 if history_published:
-                    raise EffectIndeterminateError("history committed; recovery required")
+                    raise EffectIndeterminateError("history committed; recovery required") from exc
                 self._restore_head(head_bytes)
                 self._cleanup_pending(stage)
                 raise
@@ -226,15 +242,27 @@ class SemanticReleaseSandboxStore:
             return RecoveryResult("no_pending_transaction", None)
         self._check(deadline, "before journal read")
         journal = _read_json(journal_path)
-        _require_keys(journal, {
-            "schema", "transaction_digest", "replay_key", "record_digest", "record_schema",
-            "prior_head", "new_head", "receipt", "journal_digest", "production_authorized",
-        })
+        _require_keys(
+            journal,
+            {
+                "schema",
+                "transaction_digest",
+                "replay_key",
+                "record_digest",
+                "record_schema",
+                "prior_head",
+                "new_head",
+                "receipt",
+                "journal_digest",
+                "production_authorized",
+            },
+        )
         body = {key: value for key, value in journal.items() if key != "journal_digest"}
         if (
             journal["schema"] != "rocs-semantic-release-sandbox-journal.v0"
             or journal["production_authorized"] is not False
-            or journal["journal_digest"] != _digest("rocs.semantic-release-sandbox-journal.v0", body)
+            or journal["journal_digest"]
+            != _digest("rocs.semantic-release-sandbox-journal.v0", body)
         ):
             raise SandboxTransactionError("pending journal integrity mismatch")
         tx_digest = journal["transaction_digest"]
@@ -255,7 +283,9 @@ class SemanticReleaseSandboxStore:
         prior = journal["prior_head"]
         new = journal["new_head"]
         if current == prior and not history.exists() and not receipt.exists():
-            self._verify_anchors(); self._cleanup_pending(stage); self._verify_anchors()
+            self._verify_anchors()
+            self._cleanup_pending(stage)
+            self._verify_anchors()
             return RecoveryResult("aborted_uncommitted", tx_digest)
         if current != new:
             raise SandboxTransactionError("pending transaction has unknown canonical head")
@@ -266,27 +296,38 @@ class SemanticReleaseSandboxStore:
             self._verify_anchors()
             os.link(stage, history, follow_symlinks=False)
             _fsync_dir(self._anchor("history"))
-        self._verify_anchors(); self._check(deadline, "during recovery history publication")
+        self._verify_anchors()
+        self._check(deadline, "during recovery history publication")
         expected_receipt = journal["receipt"]
         if receipt.exists():
             if receipt.is_symlink() or _read_json(receipt) != expected_receipt:
                 raise SandboxTransactionError("committed receipt conflict")
         else:
-            self._verify_anchors(); _write_exclusive(receipt, jcs_bytes(expected_receipt))
-        self._verify_anchors(); self._cleanup_pending(stage); self._verify_anchors()
+            self._verify_anchors()
+            _write_exclusive(receipt, jcs_bytes(expected_receipt))
+        self._verify_anchors()
+        self._cleanup_pending(stage)
+        self._verify_anchors()
         self._check(deadline, "after recovery cleanup")
         return RecoveryResult("completed_commit", tx_digest)
 
     def _check_transaction(self, transaction: SandboxTransaction) -> SandboxTransaction:
         if type(transaction) is not SandboxTransaction:
             raise SandboxTransactionError("transaction must use the closed sandbox type")
-        if (type(transaction.transaction_id) is not str or type(transaction.replay_key) is not str
-                or not transaction.transaction_id or not transaction.replay_key
-                or len(transaction.transaction_id) > 256 or len(transaction.replay_key) > 256):
+        if (
+            type(transaction.transaction_id) is not str
+            or type(transaction.replay_key) is not str
+            or not transaction.transaction_id
+            or not transaction.replay_key
+            or len(transaction.transaction_id) > 256
+            or len(transaction.replay_key) > 256
+        ):
             raise SandboxTransactionError("transaction and replay identities are invalid")
         if type(transaction.expected_revision) is not int or transaction.expected_revision < 0:
             raise SandboxTransactionError("expected revision is invalid")
-        if transaction.expected_head_digest is not None and not _valid_digest(transaction.expected_head_digest):
+        if transaction.expected_head_digest is not None and not _valid_digest(
+            transaction.expected_head_digest
+        ):
             raise SandboxTransactionError("expected head digest is invalid")
         try:
             checked = validate_object(strict_json_loads(transaction.record.canonical_bytes))
@@ -307,17 +348,25 @@ class SemanticReleaseSandboxStore:
         if checked.computed_digest in blocked["superseded"]:
             raise BlockedRecordError("record is locally pinned as superseded")
         return SandboxTransaction(
-            transaction.transaction_id, transaction.replay_key, transaction.expected_revision,
-            transaction.expected_head_digest, checked,
+            transaction.transaction_id,
+            transaction.replay_key,
+            transaction.expected_revision,
+            transaction.expected_head_digest,
+            checked,
         )
 
     def _check_cas(self, transaction: SandboxTransaction, head: dict[str, Any] | None) -> None:
         actual_revision = 0 if head is None else head["revision"]
         actual_digest = None if head is None else head["head_digest"]
-        if transaction.expected_revision != actual_revision or transaction.expected_head_digest != actual_digest:
+        if (
+            transaction.expected_revision != actual_revision
+            or transaction.expected_head_digest != actual_digest
+        ):
             raise CasMismatchError("canonical head CAS mismatch")
 
-    def _new_head(self, transaction: SandboxTransaction, prior: dict[str, Any] | None) -> dict[str, Any]:
+    def _new_head(
+        self, transaction: SandboxTransaction, prior: dict[str, Any] | None
+    ) -> dict[str, Any]:
         body = {
             "schema": "rocs-semantic-release-sandbox-head.v0",
             "revision": 1 if prior is None else prior["revision"] + 1,
@@ -390,89 +439,3 @@ class SemanticReleaseSandboxStore:
     def _check(self, deadline: int, stage: str) -> None:
         if time.monotonic_ns() > deadline:
             raise SandboxTransactionError(f"transaction deadline exceeded {stage}")
-
-    def _verify_layout(self) -> None:
-        if not self.root.name.startswith(SANDBOX_PREFIX):
-            raise SandboxTransactionError("not an explicitly named sandbox")
-        paths = (self.root, self.active_root, self.history_root, self.receipt_root, self.staging_root)
-        for path in paths:
-            info = os.lstat(path)
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-                raise SandboxTransactionError("sandbox layout contains non-directory or symlink")
-        if len({path.resolve() for path in paths}) != len(paths):
-            raise SandboxTransactionError("sandbox roots are not disjoint")
-        marker = _read_json(self.marker_path)
-        _require_keys(marker, {"schema", "production_authorized", "blocked_record_digests", "marker_digest"})
-        body = {key: value for key, value in marker.items() if key != "marker_digest"}
-        if (
-            marker["schema"] != "rocs-semantic-release-sandbox.v0"
-            or marker["production_authorized"] is not False
-            or marker["marker_digest"] != _digest("rocs.semantic-release-sandbox.v0", body)
-        ):
-            raise SandboxTransactionError("sandbox marker integrity mismatch")
-        if len(list(self.history_root.iterdir())) > MAX_ENTRIES or len(list(self.receipt_root.iterdir())) > MAX_ENTRIES:
-            raise SandboxTransactionError("sandbox entry limit exceeded")
-
-    def _open_directory_anchors(self) -> dict[str, int]:
-        if not Path("/proc/self/fd").is_dir():
-            raise SandboxTransactionError("descriptor-anchored paths are unavailable")
-        paths = {"root": self.root, "active": self.active_root, "history": self.history_root,
-                 "receipts": self.receipt_root, "staging": self.staging_root}
-        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-        opened: dict[str, int] = {}
-        try:
-            for key, path in paths.items():
-                opened[key] = os.open(path, flags)
-        except BaseException:
-            for fd in opened.values(): os.close(fd)
-            raise
-        return opened
-
-    def _anchor(self, key: str, leaf: str | None = None) -> Path:
-        base = Path("/proc/self/fd") / str(self._dir_fds[key])
-        return base if leaf is None else base / leaf
-
-    def _verify_anchors(self) -> None:
-        paths = {"root": self.root, "active": self.active_root, "history": self.history_root,
-                 "receipts": self.receipt_root, "staging": self.staging_root}
-        for key, path in paths.items():
-            anchored = os.fstat(self._dir_fds[key]); current = os.lstat(path)
-            if (not stat.S_ISDIR(anchored.st_mode) or stat.S_ISLNK(current.st_mode)
-                    or not stat.S_ISDIR(current.st_mode)
-                    or (anchored.st_dev, anchored.st_ino) != (current.st_dev, current.st_ino)):
-                raise SandboxTransactionError("sandbox directory identity drift")
-        if (len(list(self._anchor("history").iterdir())) > MAX_ENTRIES
-                or len(list(self._anchor("receipts").iterdir())) > MAX_ENTRIES):
-            raise SandboxTransactionError("sandbox entry limit exceeded")
-
-    def close(self) -> None:
-        for fd in getattr(self, "_dir_fds", {}).values():
-            try: os.close(fd)
-            except OSError: pass
-        self._dir_fds = {}
-
-    def __del__(self) -> None:
-        self.close()
-
-    class _Lock:
-        def __init__(self, path: Path, deadline: int) -> None:
-            self.deadline = deadline
-            self.fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
-
-        def __enter__(self) -> None:
-            while True:
-                try:
-                    fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB); return
-                except BlockingIOError:
-                    if time.monotonic_ns() > self.deadline:
-                        os.close(self.fd)
-                        raise SandboxTransactionError("transaction deadline exceeded lock acquisition")
-                    time.sleep(0.001)
-
-        def __exit__(self, *_args: object) -> None:
-            fcntl.flock(self.fd, fcntl.LOCK_UN); os.close(self.fd)
-
-    def _lock(self, deadline: int) -> "SemanticReleaseSandboxStore._Lock":
-        return self._Lock(self._anchor("root", "lock"), deadline)
-
-

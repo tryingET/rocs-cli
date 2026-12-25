@@ -4,6 +4,7 @@ import os
 import stat
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from rocs_cli.frontmatter import split_frontmatter
 from rocs_cli.layers import LayerSpec
@@ -23,7 +24,7 @@ from rocs_cli.source_contract import (
 @dataclass(frozen=True)
 class OntDoc:
     path: Path
-    fm: dict
+    fm: dict[str, Any]
     body: str
     layer_name: str
     layer_kind: str  # path|ref
@@ -32,7 +33,7 @@ class OntDoc:
     source_contract: str | None = None
 
     @property
-    def ont(self) -> dict:
+    def ont(self) -> dict[str, Any]:
         ont = self.fm.get("ont")
         if isinstance(ont, dict):
             return ont
@@ -72,7 +73,7 @@ def iter_md(src_root: Path) -> list[Path]:
     return out
 
 
-def _legacy_document(raw: bytes, logical_path: str) -> tuple[dict, str]:
+def _legacy_document(raw: bytes, logical_path: str) -> tuple[dict[str, Any], str]:
     try:
         text = raw.decode("utf-8", "strict")
         fm, body = split_frontmatter(text)
@@ -94,24 +95,34 @@ def _legacy_document(raw: bytes, logical_path: str) -> tuple[dict, str]:
 
 def _file_identity(value: os.stat_result) -> tuple[int, int, int, int, int, int]:
     return (
-        value.st_dev, value.st_ino, value.st_mode, value.st_size,
-        value.st_mtime_ns, value.st_ctime_ns,
+        value.st_dev,
+        value.st_ino,
+        value.st_mode,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
     )
 
 
 def _read_v1(path: Path, logical_path: str) -> bytes:
     before = os.lstat(path)
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
-        raise SourceContractError("identity", "v1 document must be a regular non-symlink file", path=logical_path)
+        raise SourceContractError(
+            "identity", "v1 document must be a regular non-symlink file", path=logical_path
+        )
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags)
     try:
         opened = os.fstat(fd)
         if _file_identity(before) != _file_identity(opened):
-            raise SourceContractError("identity", "v1 document changed during admission", path=logical_path)
+            raise SourceContractError(
+                "identity", "v1 document changed during admission", path=logical_path
+            )
         if opened.st_size > MAX_DOCUMENT_BYTES:
             raise SourceContractError(
-                "resource", "ontology document exceeds 1 MiB", path=logical_path,
+                "resource",
+                "ontology document exceeds 1 MiB",
+                path=logical_path,
                 kind="resource_exhausted",
             )
         chunks: list[bytes] = []
@@ -125,12 +136,16 @@ def _read_v1(path: Path, logical_path: str) -> bytes:
         raw = b"".join(chunks)
         if len(raw) > MAX_DOCUMENT_BYTES:
             raise SourceContractError(
-                "resource", "ontology document exceeds 1 MiB", path=logical_path,
+                "resource",
+                "ontology document exceeds 1 MiB",
+                path=logical_path,
                 kind="resource_exhausted",
             )
         after = os.fstat(fd)
         if _file_identity(opened) != _file_identity(after) or len(raw) != after.st_size:
-            raise SourceContractError("identity", "v1 document changed during admission", path=logical_path)
+            raise SourceContractError(
+                "identity", "v1 document changed during admission", path=logical_path
+            )
         return raw
     finally:
         os.close(fd)
@@ -138,7 +153,11 @@ def _read_v1(path: Path, logical_path: str) -> bytes:
 
 def load_doc(path: Path, *, layer: LayerSpec) -> OntDoc:
     logical_path = path.relative_to(layer.src_root).as_posix()
-    raw = _read_v1(path, logical_path) if layer.source_contract == SOURCE_CONTRACT_V1 else path.read_bytes()
+    raw = (
+        _read_v1(path, logical_path)
+        if layer.source_contract == SOURCE_CONTRACT_V1
+        else path.read_bytes()
+    )
     parsed = dispatch_source_document(
         layer.source_contract,
         raw,
@@ -168,24 +187,39 @@ def _effective_layers(layers: list[LayerSpec]) -> list[LayerSpec]:
         try:
             selected = source_contract_for_src_root(layer.src_root)
         except (OSError, UnicodeError, SourceContractSelectorError) as exc:
-            raise ValueError(f"invalid source contract selector for layer {layer.name!r}: {exc}") from exc
+            raise ValueError(
+                f"invalid source contract selector for layer {layer.name!r}: {exc}"
+            ) from exc
         if layer.source_contract is not None and selected != layer.source_contract:
-            raise ValueError(f"source contract selector changed during admission for layer {layer.name!r}")
-        effective.append(layer if selected == layer.source_contract else replace(layer, source_contract=selected))
+            raise ValueError(
+                f"source contract selector changed during admission for layer {layer.name!r}"
+            )
+        effective.append(
+            layer if selected == layer.source_contract else replace(layer, source_contract=selected)
+        )
     return effective
 
 
-def _index_documents(documents: list[OntDoc], *, strict_v1: bool) -> tuple[dict[str, OntDoc], dict[str, OntDoc]]:
+def _index_documents(
+    documents: list[OntDoc], *, strict_v1: bool
+) -> tuple[dict[str, OntDoc], dict[str, OntDoc]]:
     concepts: dict[str, OntDoc] = {}
     relations: dict[str, OntDoc] = {}
     for doc in documents:
-        destination = concepts if doc.ont_type == "concept" else relations if doc.ont_type == "relation" else None
+        destination = (
+            concepts
+            if doc.ont_type == "concept"
+            else relations
+            if doc.ont_type == "relation"
+            else None
+        )
         if destination is None:
             raise SystemExit(f"unknown ont.type in {doc.path}: {doc.ont_type!r}")
         if doc.ont_id in destination:
             kind = "concept" if destination is concepts else "relation"
             raise SystemExit(
-                f"duplicate {kind} id {doc.ont_id!r} in {doc.path} (already in {destination[doc.ont_id].path})"
+                f"duplicate {kind} id {doc.ont_id!r} in {doc.path} "
+                f"(already in {destination[doc.ont_id].path})"
             )
         destination[doc.ont_id] = doc
     return concepts, relations
@@ -198,7 +232,7 @@ def collect_docs(layers: list[LayerSpec]) -> tuple[dict[str, OntDoc], dict[str, 
     # The legacy cache remains byte-for-byte compatible.  V1 always re-admits the
     # exact current bytes through the shared parser, so a parsed cache cannot bypass it.
     if not has_v1:
-        from rocs_cli.index_cache import collect_docs_cached, index_cache_enabled  # noqa: PLC0415
+        from rocs_cli.index_cache import collect_docs_cached, index_cache_enabled
 
         if index_cache_enabled():
             return collect_docs_cached(effective)

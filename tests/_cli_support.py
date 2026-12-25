@@ -1,17 +1,12 @@
-import tempfile
-import unittest
 import io
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console
 
-from rocs_cli import __main__ as cli
 import rocs_cli.cli as cli_mod
-from rocs_cli.vendored import compute_expected_hashes
+from rocs_cli import __main__ as cli
 
 
 def _write(path: Path, text: str) -> None:
@@ -152,5 +147,5 @@ def _run_capture(argv: list[str]) -> tuple[int, str]:
     return code, buf.getvalue()
 
 
-def _parse_json(out: str) -> dict:
+def _parse_json(out: str) -> dict[str, Any]:
     return json.loads(out.strip())

@@ -4,10 +4,16 @@ import json
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from typing import Any, override
 from unittest.mock import patch
 
-from rocs_cli.semantic_protocol import ProtocolError, object_digest as discovery_digest
-from rocs_cli.semantic_router_invariants import evaluate_policy, validate_bundle, validate_invariants
+from rocs_cli.semantic_protocol import ProtocolError
+from rocs_cli.semantic_protocol import object_digest as discovery_digest
+from rocs_cli.semantic_router_invariants import (
+    evaluate_policy,
+    validate_bundle,
+    validate_invariants,
+)
 from rocs_cli.semantic_router_protocol import (
     MAX_POLICY_BYTES,
     MAX_REQUEST_BYTES,
@@ -35,12 +41,13 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "docs" / "project" / "semantic-router-v0"
 
 
-def _json(name: str) -> dict:
+def _json(name: str) -> dict[str, Any]:
     return json.loads((FIXTURES / name).read_text("utf-8"))
 
 
 class SemanticRouterProtocolTests(unittest.TestCase):
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         cls.golden = _json("golden-fixtures.json")
         cls.differential = _json("differential-fixtures.json")
@@ -51,43 +58,77 @@ class SemanticRouterProtocolTests(unittest.TestCase):
         self.assertEqual(load_protocol_schema(), _json("protocol.schema.json"))
         schema = load_protocol_schema()
         ref = schema["$defs"]["routeResult"]["properties"]["discovery_result"]["$ref"]
-        self.assertEqual(ref, "https://ai-society.local/rocs/semantic-discovery-v0/protocol.schema.json#/$defs/result")
-        schema["$defs"]["routeResult"]["properties"]["discovery_result"]["$ref"] = "https://remote.invalid/schema"
+        self.assertEqual(
+            ref,
+            "https://ai-society.local/rocs/semantic-discovery-v0/protocol.schema.json#/$defs/result",
+        )
+        schema["$defs"]["routeResult"]["properties"]["discovery_result"]["$ref"] = (
+            "https://remote.invalid/schema"
+        )
         from rocs_cli import semantic_router_protocol as protocol
-        with patch.object(protocol, "SCHEMA_JSON", json.dumps(schema)), self.assertRaises(RouteProtocolError) as caught:
+
+        with (
+            patch.object(protocol, "SCHEMA_JSON", json.dumps(schema)),
+            self.assertRaises(RouteProtocolError) as caught,
+        ):
             protocol.load_protocol_schema()
         self.assertEqual(caught.exception.kind, "incompatible")
 
     def test_all_golden_route_objects_validate_and_bundle_closes(self) -> None:
-        for name in ("request", "policy", "provenance", "effective_execution", "result", "error", "capabilities"):
+        for name in (
+            "request",
+            "policy",
+            "provenance",
+            "effective_execution",
+            "result",
+            "error",
+            "capabilities",
+        ):
             with self.subTest(name=name):
                 self.assertEqual(validate_protocol(self.valid[name]), [])
-        self.assertEqual(validate_definition(self.valid["result"]["discovery_result"], "routeResult")[0:0], [])
-        self.assertEqual(validate_bundle(
-            request=self.valid["request"], policy=self.valid["policy"],
-            provenance=self.valid["provenance"], effective_execution=self.valid["effective_execution"],
-            result=self.valid["result"], discovery_effective_execution=self.valid["discovery_effective_execution"],
-            corpus_kinds=self.corpus_kinds,
-        ), [])
+        self.assertEqual(
+            validate_definition(self.valid["result"]["discovery_result"], "routeResult")[0:0], []
+        )
+        self.assertEqual(
+            validate_bundle(
+                request=self.valid["request"],
+                policy=self.valid["policy"],
+                provenance=self.valid["provenance"],
+                effective_execution=self.valid["effective_execution"],
+                result=self.valid["result"],
+                discovery_effective_execution=self.valid["discovery_effective_execution"],
+                corpus_kinds=self.corpus_kinds,
+            ),
+            [],
+        )
 
     def test_five_route_digest_domains_and_jcs_preimages_are_exact(self) -> None:
         kinds = {
-            "routing_policy": "policy", "provenance_manifest": "provenance",
-            "caller_request": "request", "effective_execution": "effective_execution", "result": "result",
+            "routing_policy": "policy",
+            "provenance_manifest": "provenance",
+            "caller_request": "request",
+            "effective_execution": "effective_execution",
+            "result": "result",
         }
         expected_names = {
-            "routing_policy": "routing_policy_digest", "provenance_manifest": "provenance_manifest_digest",
-            "caller_request": "caller_request_digest", "effective_execution": "effective_execution_digest",
+            "routing_policy": "routing_policy_digest",
+            "provenance_manifest": "provenance_manifest_digest",
+            "caller_request": "caller_request_digest",
+            "effective_execution": "effective_execution_digest",
             "result": "result_digest",
         }
         for kind, fixture_name in kinds.items():
             with self.subTest(kind=kind):
                 value = self.valid[fixture_name]
-                self.assertEqual(object_digest(kind, value), self.golden["digests"][expected_names[kind]])
+                self.assertEqual(
+                    object_digest(kind, value), self.golden["digests"][expected_names[kind]]
+                )
                 preimage = deepcopy(value)
                 field = {
-                    "routing_policy": "routing_policy_digest", "provenance_manifest": "provenance_manifest_digest",
-                    "effective_execution": "effective_execution_digest", "result": "result_digest",
+                    "routing_policy": "routing_policy_digest",
+                    "provenance_manifest": "provenance_manifest_digest",
+                    "effective_execution": "effective_execution_digest",
+                    "result": "result_digest",
                 }.get(kind)
                 if field:
                     preimage.pop(field)
@@ -129,11 +170,21 @@ class SemanticRouterProtocolTests(unittest.TestCase):
         self.assertEqual(caught.exception.kind, "invalid_request")
         deep = ("[" * 33 + "0" + "]" * 33).encode()
         with self.assertRaises(RouteProtocolError) as caught:
-            parse_bounded_json(deep, byte_limit=1000, malformed_kind="invalid_request", oversize_kind="invalid_request")
+            parse_bounded_json(
+                deep,
+                byte_limit=1000,
+                malformed_kind="invalid_request",
+                oversize_kind="invalid_request",
+            )
         self.assertEqual(caught.exception.kind, "resource_exhausted")
         many = ("[" + ",".join("0" for _ in range(20_001)) + "]").encode()
         with self.assertRaises(RouteProtocolError) as caught:
-            parse_bounded_json(many, byte_limit=len(many), malformed_kind="invalid_request", oversize_kind="invalid_request")
+            parse_bounded_json(
+                many,
+                byte_limit=len(many),
+                malformed_kind="invalid_request",
+                oversize_kind="invalid_request",
+            )
         self.assertEqual(caught.exception.kind, "resource_exhausted")
         too_large_policy = b" " * (MAX_POLICY_BYTES + 1)
         with self.assertRaises(RouteProtocolError) as caught:
@@ -148,29 +199,52 @@ class SemanticRouterProtocolTests(unittest.TestCase):
         for case in self.differential["tokenization"]:
             with self.subTest(raw=case["raw"]):
                 self.assertEqual(route_tokens(case["raw"]), case["expected"])
-        group = {"group_id": "g", "any_of": [
-            {"kind": "token", "value": "alpha"}, {"kind": "phrase", "value": "alpha beta"},
-        ]}
-        self.assertEqual(match_group(route_tokens("alpha beta alpha"), group), {
-            "group_id": "g", "kind": "token", "value": "alpha", "start_token": 0, "end_token": 1,
-        })
-        clause = {"clause_id": "c", "all_of": [
-            {"group_id": "b", "any_of": [{"kind": "token", "value": "beta"}]},
-            {"group_id": "a", "any_of": [{"kind": "token", "value": "alpha"}]},
-        ]}
-        self.assertEqual([item["group_id"] for item in match_clause(["alpha", "beta"], clause)], ["a", "b"])
+        group = {
+            "group_id": "g",
+            "any_of": [
+                {"kind": "token", "value": "alpha"},
+                {"kind": "phrase", "value": "alpha beta"},
+            ],
+        }
+        self.assertEqual(
+            match_group(route_tokens("alpha beta alpha"), group),
+            {
+                "group_id": "g",
+                "kind": "token",
+                "value": "alpha",
+                "start_token": 0,
+                "end_token": 1,
+            },
+        )
+        clause = {
+            "clause_id": "c",
+            "all_of": [
+                {"group_id": "b", "any_of": [{"kind": "token", "value": "beta"}]},
+                {"group_id": "a", "any_of": [{"kind": "token", "value": "alpha"}]},
+            ],
+        }
+        matches = match_clause(["alpha", "beta"], clause)
+        assert matches is not None
+        self.assertEqual([item["group_id"] for item in matches], ["a", "b"])
         for alternative in (
-            {"kind": "token", "value": "Alpha"}, {"kind": "token", "value": "alpha beta"},
-            {"kind": "phrase", "value": "alpha"}, {"kind": "phrase", "value": "alpha  beta"},
+            {"kind": "token", "value": "Alpha"},
+            {"kind": "token", "value": "alpha beta"},
+            {"kind": "phrase", "value": "alpha"},
+            {"kind": "phrase", "value": "alpha  beta"},
         ):
             with self.subTest(alternative=alternative), self.assertRaises(ProtocolError):
                 alternative_tokens(alternative)
 
-    def _policy_for(self, case: str) -> tuple[dict, str]:
+    def _policy_for(self, case: str) -> tuple[dict[str, Any], str]:
         policy = deepcopy(self.valid["policy"])
         query = "synthetic alpha bridge synthetic beta"
-        token = lambda value: {"kind": "token", "value": value}
-        clause = lambda cid, gid, value: {"clause_id": cid, "all_of": [{"group_id": gid, "any_of": [token(value)]}]}
+
+        def token(value):
+            return {"kind": "token", "value": value}
+
+        def clause(cid, gid, value):
+            return {"clause_id": cid, "all_of": [{"group_id": gid, "any_of": [token(value)]}]}
+
         if case == "no_policy_domain_support":
             query = "alpha beta"
         elif case == "explicit_domain_exclusion":
@@ -187,19 +261,56 @@ class SemanticRouterProtocolTests(unittest.TestCase):
         elif case == "multiple_supported_without_joint_route":
             policy["joint_routes"] = []
         elif case == "joint_route_exclusion":
-            policy["joint_routes"][0]["exclude_any"] = [clause("j.exclusion", "g.joint-x", "bridge")]
+            policy["joint_routes"][0]["exclude_any"] = [
+                clause("j.exclusion", "g.joint-x", "bridge")
+            ]
         return policy, query
 
     def test_complete_admission_and_routing_matrix(self) -> None:
         expected = {
-            "no_policy_domain_support": ("abstained", "no_policy_domain_support", "not_evaluated", "admission_abstained"),
-            "explicit_domain_exclusion": ("abstained", "explicit_domain_exclusion", "not_evaluated", "admission_abstained"),
-            "domain_support_exclusion_conflict": ("abstained", "domain_support_exclusion_conflict", "not_evaluated", "admission_abstained"),
-            "single_supported_concept": ("admitted", "domain_support", "single", "single_supported_concept"),
+            "no_policy_domain_support": (
+                "abstained",
+                "no_policy_domain_support",
+                "not_evaluated",
+                "admission_abstained",
+            ),
+            "explicit_domain_exclusion": (
+                "abstained",
+                "explicit_domain_exclusion",
+                "not_evaluated",
+                "admission_abstained",
+            ),
+            "domain_support_exclusion_conflict": (
+                "abstained",
+                "domain_support_exclusion_conflict",
+                "not_evaluated",
+                "admission_abstained",
+            ),
+            "single_supported_concept": (
+                "admitted",
+                "domain_support",
+                "single",
+                "single_supported_concept",
+            ),
             "no_concept_support": ("admitted", "domain_support", "abstained", "no_concept_support"),
-            "concept_support_exclusion_conflict": ("admitted", "domain_support", "abstained", "concept_support_exclusion_conflict"),
-            "multiple_supported_without_joint_route": ("admitted", "domain_support", "ambiguous", "multiple_supported_without_joint_route"),
-            "joint_route_exclusion": ("admitted", "domain_support", "abstained", "joint_route_exclusion"),
+            "concept_support_exclusion_conflict": (
+                "admitted",
+                "domain_support",
+                "abstained",
+                "concept_support_exclusion_conflict",
+            ),
+            "multiple_supported_without_joint_route": (
+                "admitted",
+                "domain_support",
+                "ambiguous",
+                "multiple_supported_without_joint_route",
+            ),
+            "joint_route_exclusion": (
+                "admitted",
+                "domain_support",
+                "abstained",
+                "joint_route_exclusion",
+            ),
             "explicit_joint_route": ("admitted", "domain_support", "multi", "explicit_joint_route"),
         }
         self.assertEqual(set(expected), set(self.differential["state_cases"]))
@@ -207,7 +318,15 @@ class SemanticRouterProtocolTests(unittest.TestCase):
             policy, query = self._policy_for(case)
             value = evaluate_policy(policy, query, self.valid["request"]["route_limits"])
             with self.subTest(case=case):
-                self.assertEqual((value.admission["state"], value.admission["reason"], value.routing["state"], value.routing["reason"]), states)
+                self.assertEqual(
+                    (
+                        value.admission["state"],
+                        value.admission["reason"],
+                        value.routing["state"],
+                        value.routing["reason"],
+                    ),
+                    states,
+                )
                 if value.admission["state"] == "abstained":
                     self.assertTrue(all(item["scope"] == "domain" for item in value.evidence))
 
@@ -220,14 +339,20 @@ class SemanticRouterProtocolTests(unittest.TestCase):
         provenance = deepcopy(self.valid["provenance"])
         provenance["records"] = provenance["records"][:-1]
         provenance["provenance_manifest_digest"] = object_digest("provenance_manifest", provenance)
-        self.assertIn("provenance alternative bijection", validate_invariants(provenance, policy=self.valid["policy"]))
+        self.assertIn(
+            "provenance alternative bijection",
+            validate_invariants(provenance, policy=self.valid["policy"]),
+        )
 
         result = deepcopy(self.valid["result"])
         result["evidence"][0]["witnesses"][0]["start_token"] += 1
         result["result_digest"] = object_digest("result", result)
         failures = validate_invariants(
-            result, request=self.valid["request"], policy=self.valid["policy"],
-            provenance=self.valid["provenance"], effective_execution=self.valid["effective_execution"],
+            result,
+            request=self.valid["request"],
+            policy=self.valid["policy"],
+            provenance=self.valid["provenance"],
+            effective_execution=self.valid["effective_execution"],
         )
         self.assertIn("evidence schedule or witness binding", failures)
 
@@ -245,15 +370,24 @@ class SemanticRouterProtocolTests(unittest.TestCase):
 
         result = deepcopy(self.valid["result"])
         result["discovery_result"]["caller_request_digest"] = "sha256:" + "0" * 64
-        result["discovery_result"]["result_digest"] = discovery_digest("result", result["discovery_result"])
+        result["discovery_result"]["result_digest"] = discovery_digest(
+            "result", result["discovery_result"]
+        )
         result["result_digest"] = object_digest("result", result)
-        failures = validate_invariants(result, request=self.valid["request"], policy=self.valid["policy"], effective_execution=self.valid["effective_execution"])
+        failures = validate_invariants(
+            result,
+            request=self.valid["request"],
+            policy=self.valid["policy"],
+            effective_execution=self.valid["effective_execution"],
+        )
         self.assertIn("nested discovery caller request binding", failures)
 
     def test_digest_bindings_and_standalone_state_matrices_fail_closed(self) -> None:
         request = deepcopy(self.valid["request"])
         request["expected_routing_policy_digest"] = "sha256:" + "0" * 64
-        failures = validate_invariants(request, policy=self.valid["policy"], provenance=self.valid["provenance"])
+        failures = validate_invariants(
+            request, policy=self.valid["policy"], provenance=self.valid["provenance"]
+        )
         self.assertIn("expected routing policy digest binding", failures)
 
         policy = deepcopy(self.valid["policy"])
@@ -264,12 +398,18 @@ class SemanticRouterProtocolTests(unittest.TestCase):
 
         result = deepcopy(self.valid["result"])
         result["admission"] = {
-            "state": "admitted", "reason": "no_policy_domain_support",
-            "support_clause_ids": [], "exclusion_clause_ids": [],
+            "state": "admitted",
+            "reason": "no_policy_domain_support",
+            "support_clause_ids": [],
+            "exclusion_clause_ids": [],
         }
         result["routing"] = {
-            "state": "single", "reason": "explicit_joint_route", "selected_ont_ids": [],
-            "supported_ont_ids": [], "conflicted_ont_ids": [], "joint_route_id": None,
+            "state": "single",
+            "reason": "explicit_joint_route",
+            "selected_ont_ids": [],
+            "supported_ont_ids": [],
+            "conflicted_ont_ids": [],
+            "joint_route_id": None,
         }
         result["evidence"] = []
         result["result_digest"] = object_digest("result", result)
@@ -280,17 +420,26 @@ class SemanticRouterProtocolTests(unittest.TestCase):
 
         result = deepcopy(self.valid["result"])
         result["routing"] = {
-            "state": "abstained", "reason": "no_concept_support", "selected_ont_ids": [],
-            "supported_ont_ids": ["synthetic.Alpha"], "conflicted_ont_ids": [], "joint_route_id": None,
+            "state": "abstained",
+            "reason": "no_concept_support",
+            "selected_ont_ids": [],
+            "supported_ont_ids": ["synthetic.Alpha"],
+            "conflicted_ont_ids": [],
+            "joint_route_id": None,
         }
         result["evidence"] = []
         result["result_digest"] = object_digest("result", result)
         self.assertIn("no concept support cardinality", validate_invariants(result))
 
         policy = deepcopy(self.valid["policy"])
-        policy["domain"]["admit_any"].append({
-            "clause_id": "a.first", "all_of": [{"group_id": "g.first", "any_of": [{"kind": "token", "value": "first"}]}],
-        })
+        policy["domain"]["admit_any"].append(
+            {
+                "clause_id": "a.first",
+                "all_of": [
+                    {"group_id": "g.first", "any_of": [{"kind": "token", "value": "first"}]}
+                ],
+            }
+        )
         policy["routing_policy_digest"] = object_digest("routing_policy", policy)
         self.assertIn("clause order or identity uniqueness", validate_invariants(policy))
 
@@ -300,24 +449,39 @@ class SemanticRouterProtocolTests(unittest.TestCase):
         self.assertIn("tool identity digest", validate_invariants(effective))
 
         malformed_nested = {
-            "effective_execution_digest": self.valid["discovery_effective_execution"]["effective_execution_digest"],
+            "effective_execution_digest": self.valid["discovery_effective_execution"][
+                "effective_execution_digest"
+            ],
             "malformed": True,
         }
         failures = validate_bundle(
-            request=self.valid["request"], policy=self.valid["policy"], provenance=self.valid["provenance"],
-            effective_execution=self.valid["effective_execution"], result=self.valid["result"],
+            request=self.valid["request"],
+            policy=self.valid["policy"],
+            provenance=self.valid["provenance"],
+            effective_execution=self.valid["effective_execution"],
+            result=self.valid["result"],
             discovery_effective_execution=malformed_nested,
         )
-        self.assertTrue(any(item.startswith("nested discovery effective execution:schema:") for item in failures))
+        self.assertTrue(
+            any(
+                item.startswith("nested discovery effective execution:schema:") for item in failures
+            )
+        )
 
         nested = deepcopy(self.valid["discovery_effective_execution"])
         nested["caller_request_digest"] = "sha256:" + "0" * 64
         nested["effective_execution_digest"] = discovery_digest("effective_execution", nested)
         effective = deepcopy(self.valid["effective_execution"])
-        effective["nested_discovery_effective_execution_digest"] = nested["effective_execution_digest"]
+        effective["nested_discovery_effective_execution_digest"] = nested[
+            "effective_execution_digest"
+        ]
         effective["effective_execution_digest"] = object_digest("effective_execution", effective)
-        failures = validate_invariants(effective, request=self.valid["request"], discovery_effective_execution=nested)
-        self.assertIn("nested discovery effective execution caller_request_digest binding", failures)
+        failures = validate_invariants(
+            effective, request=self.valid["request"], discovery_effective_execution=nested
+        )
+        self.assertIn(
+            "nested discovery effective execution caller_request_digest binding", failures
+        )
 
     def test_request_supplied_policy_and_provenance_parser_limits_apply(self) -> None:
         policy_raw = jcs_bytes(self.valid["policy"])
@@ -331,8 +495,11 @@ class SemanticRouterProtocolTests(unittest.TestCase):
         request = deepcopy(self.valid["request"])
         request["route_limits"]["policy_bytes"] = 1
         failures = validate_bundle(
-            request=request, policy=self.valid["policy"], provenance=self.valid["provenance"],
-            effective_execution=self.valid["effective_execution"], result=self.valid["result"],
+            request=request,
+            policy=self.valid["policy"],
+            provenance=self.valid["provenance"],
+            effective_execution=self.valid["effective_execution"],
+            result=self.valid["result"],
         )
         self.assertIn("policy byte limit", failures)
 
@@ -347,19 +514,35 @@ class SemanticRouterProtocolTests(unittest.TestCase):
         self.assertTrue(any(issue.keyword == "pattern" for issue in issues))
 
         from tests.verify_semantic_router_compatibility import assert_base_signature_preserved
-        base = {"actions": [{"type": "builtins.int", "help": "old"}], "children": {}, "subparser": None, "mutex": [], "settings": {"allow_abbrev": False}}
-        changed_type = deepcopy(base); changed_type["actions"][0]["type"] = "builtins.str"
+
+        base: dict[str, Any] = {
+            "actions": [{"type": "builtins.int", "help": "old"}],
+            "children": {},
+            "subparser": None,
+            "mutex": [],
+            "settings": {"allow_abbrev": False},
+        }
+        changed_type = deepcopy(base)
+        changed_type["actions"][0]["type"] = "builtins.str"
         with self.assertRaises(AssertionError):
             assert_base_signature_preserved(base, changed_type)
-        changed_abbrev = deepcopy(base); changed_abbrev["settings"]["allow_abbrev"] = True
+        changed_abbrev = deepcopy(base)
+        changed_abbrev["settings"]["allow_abbrev"] = True
         with self.assertRaises(AssertionError):
             assert_base_signature_preserved(base, changed_abbrev)
-        changed_help = deepcopy(base); changed_help["actions"][0]["help"] = "new"
+        changed_help = deepcopy(base)
+        changed_help["actions"][0]["help"] = "new"
         with self.assertRaises(AssertionError):
             assert_base_signature_preserved(base, changed_help)
 
     def test_safe_errors_and_capabilities_are_closed_and_exact(self) -> None:
-        for kind in ("invalid_request", "invalid_policy", "resource_exhausted", "incompatible", "internal"):
+        for kind in (
+            "invalid_request",
+            "invalid_policy",
+            "resource_exhausted",
+            "incompatible",
+            "internal",
+        ):
             envelope = error_envelope(kind)
             self.assertEqual(validate_invariants(envelope), [])
             self.assertNotIn("/", envelope["error"]["message"])

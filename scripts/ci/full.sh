@@ -15,9 +15,26 @@ workspace_root="${ROCS_WORKSPACE_ROOT:-$HOME/ai-society}"
 workspace_ref_mode="${ROCS_WORKSPACE_REF_MODE:-}"
 
 if [[ -f "$ROCS_REPO/pyproject.toml" ]] && grep -q '^name = "rocs-cli"$' "$ROCS_REPO/pyproject.toml"; then
-  # Run the suite under the pinned Node (scripts/tool_versions.json), never the system one.
-  node_root="$("$ROCS_REPO/scripts/ensure-node.sh")"
-  PATH="$node_root/bin:$PATH" uv run --frozen --project "$ROCS_REPO" python -m unittest discover -s "$ROCS_REPO/tests" -p 'test_*.py' -q
+  cd -- "$ROCS_REPO"
+  uv_pin="$(python3 -c 'import json; print(json.load(open("scripts/tool_versions.json"))["uv"])')"
+  [[ "$uv_pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid uv pin: $uv_pin" >&2; exit 2; }
+  uv --version | grep -Ex "uv ${uv_pin//./[.]}( [(][^)]*[)])?" || {
+    echo "source CI requires uv $uv_pin" >&2; exit 1;
+  }
+  # uv may warn and ignore the entire [tool.uv] table, including the quarantine.
+  out="$(uv lock --check 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
+  printf '%s\n' "$out"
+  if grep -q '^warning:' <<<"$out"; then exit 1; fi
+  uv run --locked python --version | grep -Ex 'Python 3[.]14[.][0-9]+' || {
+    echo 'source CI requires Python 3.14.x' >&2; exit 1;
+  }
+  uv run --locked ruff check .
+  uv run --locked ruff format --check .
+  uv run --locked ty check
+  node_root="$(./scripts/ensure-node.sh)"
+  # Local selection flags must not turn a partial run into acceptance.
+  unset PYTEST_ADDOPTS
+  PATH="$node_root/bin:$PATH" uv run --locked python -m pytest
   exit 0
 fi
 

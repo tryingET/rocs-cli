@@ -3,11 +3,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
-from rocs_cli.authority import authority_receipt_payload, can_write_authority_receipt, write_authority_receipt
+from rocs_cli.authority import (
+    authority_receipt_payload,
+    can_write_authority_receipt,
+    write_authority_receipt,
+)
 from rocs_cli.errors import RocsCliError
-from rocs_cli.layers import dist_dir, repo_root as _repo_root
+from rocs_cli.layers import dist_dir
+from rocs_cli.layers import repo_root as _repo_root
 from rocs_cli.managed_surface import (
     ensure_managed_output_dir,
     ensure_managed_output_file,
@@ -19,8 +25,10 @@ from rocs_cli.rules import Finding
 
 _DEFAULT_ENV_REL = Path("holdingco/governance-kernel/.env")
 
+
 def get_console():
     from rocs_cli import cli
+
     return cli.console
 
 
@@ -42,6 +50,7 @@ def _discover_default_env_file(*, repo_root: Path | None) -> Path | None:
 
     return None
 
+
 def _maybe_load_env_file(env_file: str | None, *, repo_root: Path | None) -> None:
     p = Path(env_file).expanduser() if env_file else _discover_default_env_file(repo_root=repo_root)
     if not p:
@@ -50,7 +59,10 @@ def _maybe_load_env_file(env_file: str | None, *, repo_root: Path | None) -> Non
 
     load_env_file(p)
 
-def _load_view(args: argparse.Namespace, *, load_docs: bool = True, repo: str | Path | None = None) -> RepoView:
+
+def _load_view(
+    args: argparse.Namespace, *, load_docs: bool = True, repo: str | Path | None = None
+) -> RepoView:
     repo_root = _repo_root(str(repo if repo is not None else args.repo))
     _maybe_load_env_file(getattr(args, "env_file", None), repo_root=repo_root)
     return load_repo_view(
@@ -64,8 +76,10 @@ def _load_view(args: argparse.Namespace, *, load_docs: bool = True, repo: str | 
         load_docs=load_docs,
     )
 
-def _findings_to_json(findings: list[Finding]) -> list[dict]:
+
+def _findings_to_json(findings: list[Finding]) -> list[Mapping[str, object]]:
     return [f.to_dict() for f in findings]
+
 
 def _print_findings(findings: list[Finding]) -> None:
     for f in findings:
@@ -75,8 +89,10 @@ def _print_findings(findings: list[Finding]) -> None:
         else:
             get_console().print(f"- {f.rule_id} {f.severity}: {f.message}")
 
+
 def _ensure_dist_dir(repo: Path, *, label: str) -> Path:
     return ensure_managed_output_dir(repo, dist_dir(repo), label=label)
+
 
 def _write_resolve_artifact(repo: Path, *, layers, profile: str | None) -> Path:
     dist = _ensure_dist_dir(repo, label="resolve artifact dir")
@@ -100,10 +116,12 @@ def _write_resolve_artifact(repo: Path, *, layers, profile: str | None) -> Path:
     write_managed_output_text(repo, out, json.dumps(payload, indent=2, sort_keys=True) + "\n")
     return out
 
+
 def _clear_build_artifacts(repo: Path) -> None:
     dist = dist_dir(repo)
     for name in ("resolve.json", "summary.json", "id_index.json"):
         unlink_managed_output(repo, dist / name)
+
 
 def _write_authority_receipt_if_possible(
     repo: Path,
@@ -114,9 +132,9 @@ def _write_authority_receipt_if_possible(
     resolve_refs_requested: bool,
     workspace_ref_mode: str,
     layers,
-    result: dict | None = None,
+    result: Mapping[str, object] | None = None,
     error: RocsCliError | None = None,
-    source_contract_conformance: dict | None = None,
+    source_contract_conformance: dict[str, object] | None = None,
 ) -> dict[str, Path] | None:
     if not can_write_authority_receipt(repo):
         return None
@@ -134,12 +152,14 @@ def _write_authority_receipt_if_possible(
     )
     return write_authority_receipt(repo, payload)
 
+
 def _finding_summary(findings: list[Finding]) -> dict[str, int]:
     return {
         "finding_count": len(findings),
         "error_count": sum(1 for f in findings if f.severity == "error"),
         "warning_count": sum(1 for f in findings if f.severity == "warn"),
     }
+
 
 def _diff_sets(a: set[str], b: set[str]) -> tuple[list[str], list[str]]:
     removed = sorted(a - b)

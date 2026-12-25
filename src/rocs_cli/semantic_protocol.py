@@ -4,17 +4,20 @@ This module deliberately validates the closed, packaged protocol schema rather t
 providing a general-purpose JSON Schema implementation. It has no network resolver
 and accepts only the Draft 2020-12 keywords used by the accepted schema bundle.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
 import re
-import unicodedata
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any
 
 from rocs_cli._semantic_discovery_schema import SCHEMA_JSON
+from rocs_cli.unicode15 import normalize_lexical as normalize_lexical
+from rocs_cli.unicode15 import tokens
 
 SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 SAFE_INTEGER = 9_007_199_254_740_991
@@ -43,10 +46,27 @@ _SCHEMA_NAMES = {
     "semantic-discovery-capabilities.v0": "capabilities",
 }
 _ALLOWED_SCHEMA_KEYS = {
-    "$schema", "$id", "$ref", "$defs", "title", "oneOf", "type", "pattern",
-    "minLength", "maxLength", "minimum", "maximum", "const", "enum",
-    "additionalProperties", "required", "properties", "items", "minItems",
-    "maxItems", "uniqueItems",
+    "$schema",
+    "$id",
+    "$ref",
+    "$defs",
+    "title",
+    "oneOf",
+    "type",
+    "pattern",
+    "minLength",
+    "maxLength",
+    "minimum",
+    "maximum",
+    "const",
+    "enum",
+    "additionalProperties",
+    "required",
+    "properties",
+    "items",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
 }
 
 
@@ -78,7 +98,9 @@ def _check_schema_bundle(schema: Any) -> None:
             raise ProtocolError("packaged schema node must be an object")
         unknown = set(node) - _ALLOWED_SCHEMA_KEYS
         if unknown:
-            raise ProtocolError(f"unsupported packaged schema keywords: {sorted(unknown)}")
+            raise ProtocolError(
+                f"unsupported packaged schema keywords: {sorted(map(str, unknown))}"
+            )
         ref = node.get("$ref")
         if ref is not None and (type(ref) is not str or not ref.startswith("#/$defs/")):
             raise ProtocolError("packaged protocol schema contains a non-local reference")
@@ -138,9 +160,13 @@ def strict_json_loads(raw: bytes) -> Any:
         value = json.loads(
             text,
             object_pairs_hook=pairs,
-            parse_float=lambda _raw: (_ for _ in ()).throw(ProtocolError("floating-point numbers are forbidden")),
+            parse_float=lambda _raw: (_ for _ in ()).throw(
+                ProtocolError("floating-point numbers are forbidden")
+            ),
             parse_int=int,
-            parse_constant=lambda _raw: (_ for _ in ()).throw(ProtocolError("non-finite numbers are forbidden")),
+            parse_constant=lambda _raw: (_ for _ in ()).throw(
+                ProtocolError("non-finite numbers are forbidden")
+            ),
         )
     except (json.JSONDecodeError, RecursionError) as exc:
         raise ProtocolError("input is not valid JSON") from exc
@@ -211,7 +237,7 @@ def verify_object_digest(kind: str, value: dict[str, Any]) -> bool:
     field = DIGEST_FIELDS.get(kind)
     if field is None or field not in value:
         raise ProtocolError(f"complete {kind} object must contain its digest field")
-    return value[field] == object_digest(kind, value)
+    return bool(value[field] == object_digest(kind, value))
 
 
 def document_digest(raw: bytes) -> str:
@@ -229,34 +255,14 @@ def caller_request_identity(raw: bytes) -> tuple[dict[str, Any] | None, str | No
     return value, object_digest("caller_request", value)
 
 
-def normalize_lexical(value: str) -> str:
-    if unicodedata.unidata_version != "15.0.0":
-        raise ProtocolError("runtime Unicode data is not 15.0.0")
-    folded = unicodedata.normalize("NFKC", value).casefold()
-    return " ".join(folded.split())
-
-
 def lexical_tokens(value: str) -> list[str]:
-    normalized = normalize_lexical(value)
-    tokens: list[str] = []
-    current: list[str] = []
-    for character in normalized:
-        if unicodedata.category(character)[0] in ("L", "N"):
-            current.append(character)
-        elif current:
-            token = "".join(current)
-            if token not in tokens:
-                tokens.append(token)
-            current = []
-    if current:
-        token = "".join(current)
-        if token not in tokens:
-            tokens.append(token)
-    return tokens
+    return list(dict.fromkeys(tokens(value)))
 
 
 def project_evidence(evidence: Iterable[dict[str, Any]]) -> list[str]:
-    return sorted({f"{item['field']}.{item['rule']}" for item in evidence}, key=lambda value: value.encode())
+    return sorted(
+        {f"{item['field']}.{item['rule']}" for item in evidence}, key=lambda value: value.encode()
+    )
 
 
 def query_limit_outcome(query: str, query_bytes: int) -> str:
@@ -268,7 +274,7 @@ def _pointer(value: str) -> str:
 
 
 def _same(left: Any, right: Any) -> bool:
-    return type(left) is type(right) and left == right
+    return type(left) is type(right) and bool(left == right)
 
 
 def _unique(values: list[Any]) -> bool:
@@ -291,7 +297,9 @@ def _issue(path: str, keyword: str, message: str, **params: Any) -> ValidationIs
     return ValidationIssue(path, keyword, message, params)
 
 
-def _validate(instance: Any, schema: dict[str, Any], root: dict[str, Any], path: str) -> list[ValidationIssue]:
+def _validate(
+    instance: Any, schema: dict[str, Any], root: dict[str, Any], path: str
+) -> list[ValidationIssue]:
     schema = _resolve(schema, root)
     if "oneOf" in schema:
         branches = [_validate(instance, branch, root, path) for branch in schema["oneOf"]]
@@ -320,12 +328,26 @@ def _validate(instance: Any, schema: dict[str, Any], root: dict[str, Any], path:
         required = schema.get("required", [])
         for key in required:
             if key not in instance:
-                issues.append(_issue(path, "required", f"required property is missing: {key}", missingProperty=key))
+                issues.append(
+                    _issue(
+                        path,
+                        "required",
+                        f"required property is missing: {key}",
+                        missingProperty=key,
+                    )
+                )
         properties = schema.get("properties", {})
         if schema.get("additionalProperties") is False:
             for key in instance:
                 if key not in properties:
-                    issues.append(_issue(path, "additionalProperties", f"additional property is forbidden: {key}", additionalProperty=key))
+                    issues.append(
+                        _issue(
+                            path,
+                            "additionalProperties",
+                            f"additional property is forbidden: {key}",
+                            additionalProperty=key,
+                        )
+                    )
         for key, subschema in properties.items():
             if key in instance:
                 issues.extend(_validate(instance[key], subschema, root, f"{path}/{_pointer(key)}"))
@@ -354,9 +376,22 @@ def _validate(instance: Any, schema: dict[str, Any], root: dict[str, Any], path:
     return issues
 
 
+def runtime_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Extend only the runtime field on a fresh copy of either archived v0 schema.
+
+    Historical 3.12 receipts remain readable. Live executions additionally bind
+    the exact interpreter patch and effective algorithm data, not the host UCD.
+    """
+    version = schema["$defs"]["toolIdentity"]["properties"]["python_version"]
+    if version != {"type": "string", "pattern": r"^3\.12\.[0-9]+$"}:
+        raise ProtocolError("unexpected archived runtime schema")
+    version["pattern"] = r"^3\.(?:12|1[4-9]|[2-9][0-9]+)\.[0-9]+\Z"
+    return schema
+
+
 def validate_definition(instance: Any, definition: str) -> list[ValidationIssue]:
     _reject_non_ijson(instance)
-    root = load_protocol_schema()
+    root = runtime_schema(load_protocol_schema())
     selected = root["$defs"].get(definition)
     if type(selected) is not dict:
         raise ProtocolError(f"unknown protocol definition: {definition}")
@@ -378,10 +413,14 @@ def validate_protocol(instance: Any) -> list[ValidationIssue]:
 
 
 def require_valid(instance: Any, definition: str | None = None) -> None:
-    issues = validate_definition(instance, definition) if definition else validate_protocol(instance)
+    issues = (
+        validate_definition(instance, definition) if definition else validate_protocol(instance)
+    )
     if issues:
         first = issues[0]
-        raise ProtocolError(f"schema {first.keyword} at {first.instance_path or '/'}: {first.message}")
+        raise ProtocolError(
+            f"schema {first.keyword} at {first.instance_path or '/'}: {first.message}"
+        )
 
 
 def validate_invariants(
@@ -394,9 +433,13 @@ def validate_invariants(
 ) -> list[str]:
     """Check all cross-field invariants observable from one protocol envelope."""
     from rocs_cli.semantic_invariants import validate_invariants as check
+
     return check(
-        instance, definition, request=request,
-        eligible_candidates=eligible_candidates, eligible_count=eligible_count,
+        instance,
+        definition,
+        request=request,
+        eligible_candidates=eligible_candidates,
+        eligible_count=eligible_count,
     )
 
 
@@ -408,7 +451,9 @@ def verify_fixture_digests(golden: dict[str, Any]) -> list[str]:
         "caller_request_digest": object_digest("caller_request", valid["request"]),
         "corpus_snapshot_digest": object_digest("corpus_snapshot", valid["corpus_snapshot"]),
         "tool_identity_digest": object_digest("tool_identity", valid["tool_identity"]),
-        "effective_execution_digest": object_digest("effective_execution", valid["effective_execution"]),
+        "effective_execution_digest": object_digest(
+            "effective_execution", valid["effective_execution"]
+        ),
         "result_digest": object_digest("result", valid["result"]),
         "pack_digest": object_digest("pack", valid["pack"]),
     }

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from _cli_support import _mk_repo, _run
+
 import rocs_cli.managed_surface as managed_surface
 from rocs_cli.errors import RocsCliError
 from rocs_cli.layers import dist_dir
@@ -62,12 +63,19 @@ class TestOutputRouting(unittest.TestCase):
                 self.assertEqual(aggregate["output_root"], "governance/ontology-dist")
                 self.assertEqual(sorted(aggregate["commands"]), ["build", "validate"])
                 self.assertEqual(source_before, self._fingerprint(ontology))
-                self.assertEqual(legacy.read_text("utf-8"), "legacy internal output must survive override cleanup\n")
+                self.assertEqual(
+                    legacy.read_text("utf-8"),
+                    "legacy internal output must survive override cleanup\n",
+                )
                 (output / "authority-receipt.json").write_bytes(b"\xff")
                 self.assertEqual(_run(["validate", "--repo", str(repo)]), 0)
                 self.assertEqual(_run(["build", "--repo", str(repo)]), 0)
                 self.assertEqual(
-                    sorted(json.loads((output / "authority-receipt.json").read_text("utf-8"))["commands"]),
+                    sorted(
+                        json.loads((output / "authority-receipt.json").read_text("utf-8"))[
+                            "commands"
+                        ]
+                    ),
                     ["build", "validate"],
                 )
 
@@ -102,15 +110,18 @@ class TestOutputRouting(unittest.TestCase):
                 self.assertEqual(unknown.read_text("utf-8"), "KEEP\n")
                 self.assertEqual(
                     known_before,
-                    {key: value for key, value in self._fingerprint(output).items()
-                     if key != "operator-owned.txt"},
+                    {
+                        key: value
+                        for key, value in self._fingerprint(output).items()
+                        if key != "operator-owned.txt"
+                    },
                 )
                 self.assertEqual(_run(["cleanup", "--repo", str(repo), "--dry-run"]), 1)
                 unknown.unlink()
 
                 for malformed_name in (
                     ".summary.json.rocs-0-0123456789ab",
-                    ".summary.json.rocs-١-0123456789ab",
+                    ".summary.json.rocs-\N{ARABIC-INDIC DIGIT ONE}-0123456789ab",
                 ):
                     malformed = output / malformed_name
                     malformed.write_text("KEEP\n", "utf-8")
@@ -139,18 +150,23 @@ class TestOutputRouting(unittest.TestCase):
                         (output / "race-unknown.txt").write_text("KEEP\n", "utf-8")
                     return names
 
-                with mock.patch.object(
-                    managed_surface.os, "listdir", side_effect=insert_during_preflight
+                with (
+                    mock.patch.object(
+                        managed_surface.os, "listdir", side_effect=insert_during_preflight
+                    ),
+                    self.assertRaisesRegex(RocsCliError, "unknown|changed"),
                 ):
-                    with self.assertRaisesRegex(RocsCliError, "unknown|changed"):
-                        managed_surface.clear_managed_output_root(
-                            repo, dist_dir(repo), remove_root=True
-                        )
+                    managed_surface.clear_managed_output_root(
+                        repo, dist_dir(repo), remove_root=True
+                    )
                 self.assertTrue((output / "race-unknown.txt").is_file())
                 self.assertEqual(
                     before_race,
-                    {key: value for key, value in self._fingerprint(output).items()
-                     if key != "race-unknown.txt"},
+                    {
+                        key: value
+                        for key, value in self._fingerprint(output).items()
+                        if key != "race-unknown.txt"
+                    },
                 )
 
     def test_cleanup_rejects_unknown_receipts_hardlinks_and_late_races(self) -> None:
@@ -164,15 +180,11 @@ class TestOutputRouting(unittest.TestCase):
                         repo, output / "authority-receipt.operator.json", label="probe"
                     )
                 with self.assertRaisesRegex(RocsCliError, "unknown managed output"):
-                    ensure_managed_output_file(
-                        repo, output / "nested/summary.json", label="probe"
-                    )
+                    ensure_managed_output_file(repo, output / "nested/summary.json", label="probe")
 
                 unknown_receipt = output / "authority-receipt.operator.json"
                 unknown_receipt.write_text("KEEP\n", "utf-8")
-                with mock.patch.dict(
-                    os.environ, {"ROCS_AUTHORITY_AGGREGATE": ""}, clear=False
-                ):
+                with mock.patch.dict(os.environ, {"ROCS_AUTHORITY_AGGREGATE": ""}, clear=False):
                     self.assertEqual(_run(["validate", "--repo", str(repo)]), 1)
                 self.assertEqual(unknown_receipt.read_text("utf-8"), "KEEP\n")
                 unknown_receipt.unlink()
@@ -199,13 +211,15 @@ class TestOutputRouting(unittest.TestCase):
                         inserted = True
                         (output / "late-race.txt").write_text("KEEP\n", "utf-8")
 
-                with mock.patch.object(
-                    managed_surface.os, "unlink", side_effect=insert_after_delete
+                with (
+                    mock.patch.object(
+                        managed_surface.os, "unlink", side_effect=insert_after_delete
+                    ),
+                    self.assertRaisesRegex(RocsCliError, "unknown|changed"),
                 ):
-                    with self.assertRaisesRegex(RocsCliError, "unknown|changed"):
-                        managed_surface.clear_managed_output_root(
-                            repo, dist_dir(repo), remove_root=True
-                        )
+                    managed_surface.clear_managed_output_root(
+                        repo, dist_dir(repo), remove_root=True
+                    )
                 self.assertTrue((output / "late-race.txt").is_file())
                 self.assertEqual((output / "late-race.txt").read_text("utf-8"), "KEEP\n")
 
@@ -229,13 +243,15 @@ class TestOutputRouting(unittest.TestCase):
                         summary.write_text("OPERATOR UNKNOWN\n", "utf-8")
                     return result
 
-                with mock.patch.object(
-                    managed_surface, "_cleanup_inventory", side_effect=substitute_after_first
+                with (
+                    mock.patch.object(
+                        managed_surface, "_cleanup_inventory", side_effect=substitute_after_first
+                    ),
+                    self.assertRaisesRegex(RocsCliError, "changed"),
                 ):
-                    with self.assertRaisesRegex(RocsCliError, "changed"):
-                        managed_surface.clear_managed_output_root(
-                            repo, dist_dir(repo), remove_root=True
-                        )
+                    managed_surface.clear_managed_output_root(
+                        repo, dist_dir(repo), remove_root=True
+                    )
                 self.assertEqual(summary.read_text("utf-8"), "OPERATOR UNKNOWN\n")
                 self.assertTrue(original.is_file())
                 summary.unlink()
@@ -251,17 +267,22 @@ class TestOutputRouting(unittest.TestCase):
                         inserted = True
                         (output / source).write_text("LATE UNKNOWN\n", "utf-8")
 
-                with mock.patch.object(
-                    managed_surface, "_rename_noreplace", side_effect=insert_same_name
+                with (
+                    mock.patch.object(
+                        managed_surface, "_rename_noreplace", side_effect=insert_same_name
+                    ),
+                    self.assertRaisesRegex(RocsCliError, "changed|private"),
                 ):
-                    with self.assertRaisesRegex(RocsCliError, "changed|private"):
-                        managed_surface.clear_managed_output_root(
-                            repo, dist_dir(repo), remove_root=True
-                        )
-                self.assertTrue(any(
-                    path.read_text("utf-8") == "LATE UNKNOWN\n"
-                    for path in output.iterdir() if path.is_file()
-                ))
+                    managed_surface.clear_managed_output_root(
+                        repo, dist_dir(repo), remove_root=True
+                    )
+                self.assertTrue(
+                    any(
+                        path.read_text("utf-8") == "LATE UNKNOWN\n"
+                        for path in output.iterdir()
+                        if path.is_file()
+                    )
+                )
 
     def test_cleanup_binds_validated_marker_and_recovers_owned_quarantine(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -280,17 +301,22 @@ class TestOutputRouting(unittest.TestCase):
                     marker.write_text("NOT A ROCS MARKER\n", "utf-8")
                     return result
 
-                with mock.patch.object(
-                    managed_surface, "_read_marker_at", side_effect=replace_after_validation
+                with (
+                    mock.patch.object(
+                        managed_surface, "_read_marker_at", side_effect=replace_after_validation
+                    ),
+                    self.assertRaisesRegex(RocsCliError, "marker changed"),
                 ):
-                    with self.assertRaisesRegex(RocsCliError, "marker changed"):
-                        managed_surface.clear_managed_output_root(
-                            repo, dist_dir(repo), remove_root=True
-                        )
+                    managed_surface.clear_managed_output_root(
+                        repo, dist_dir(repo), remove_root=True
+                    )
                 self.assertEqual(
                     {key: value for key, value in before.items() if key != ROCS_OUTPUT_MARKER},
-                    {key: value for key, value in self._fingerprint(output).items()
-                     if key != ROCS_OUTPUT_MARKER},
+                    {
+                        key: value
+                        for key, value in self._fingerprint(output).items()
+                        if key != ROCS_OUTPUT_MARKER
+                    },
                 )
                 marker.unlink()
                 valid_marker.rename(marker)
@@ -305,13 +331,15 @@ class TestOutputRouting(unittest.TestCase):
                         interrupted = True
                         raise KeyboardInterrupt("injected cleanup interruption")
 
-                with mock.patch.object(
-                    managed_surface, "_rename_noreplace", side_effect=interrupt_after_quarantine
+                with (
+                    mock.patch.object(
+                        managed_surface, "_rename_noreplace", side_effect=interrupt_after_quarantine
+                    ),
+                    self.assertRaisesRegex(KeyboardInterrupt, "injected"),
                 ):
-                    with self.assertRaisesRegex(KeyboardInterrupt, "injected"):
-                        managed_surface.clear_managed_output_root(
-                            repo, dist_dir(repo), remove_root=True
-                        )
+                    managed_surface.clear_managed_output_root(
+                        repo, dist_dir(repo), remove_root=True
+                    )
                 quarantines = list(output.glob(".rocs-cleanup-quarantine-*"))
                 self.assertEqual(len(quarantines), 1)
                 self.assertEqual(_run(["cleanup", "--repo", str(repo)]), 0)
@@ -340,16 +368,20 @@ class TestOutputRouting(unittest.TestCase):
                         summary.write_text("PRUNER UNKNOWN\n", "utf-8")
                     real_rename(descriptor, source, target)
 
-                with mock.patch.object(
-                    managed_surface, "_rename_noreplace", side_effect=substitute_before_move
+                with (
+                    mock.patch.object(
+                        managed_surface, "_rename_noreplace", side_effect=substitute_before_move
+                    ),
+                    self.assertRaisesRegex(RocsCliError, "changed"),
                 ):
-                    with self.assertRaisesRegex(RocsCliError, "changed"):
-                        managed_surface.unlink_managed_output(repo, summary)
+                    managed_surface.unlink_managed_output(repo, summary)
                 self.assertTrue(original.is_file())
-                self.assertTrue(any(
-                    path.read_text("utf-8") == "PRUNER UNKNOWN\n"
-                    for path in output.glob(".rocs-cleanup-quarantine-*")
-                ))
+                self.assertTrue(
+                    any(
+                        path.read_text("utf-8") == "PRUNER UNKNOWN\n"
+                        for path in output.glob(".rocs-cleanup-quarantine-*")
+                    )
+                )
 
     def test_default_output_is_byte_compatible_and_unmarked(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -428,13 +460,15 @@ class TestOutputRouting(unittest.TestCase):
                     return result
 
                 try:
-                    with mock.patch.object(
-                        managed_surface, "_configured_root", side_effect=swap_parent
+                    with (
+                        mock.patch.object(
+                            managed_surface, "_configured_root", side_effect=swap_parent
+                        ),
+                        self.assertRaises(RocsCliError),
                     ):
-                        with self.assertRaises(RocsCliError):
-                            managed_surface.write_managed_output_text(
-                                repo, logical / "race.txt", "must not escape\n"
-                            )
+                        managed_surface.write_managed_output_text(
+                            repo, logical / "race.txt", "must not escape\n"
+                        )
                     self.assertFalse((repo / "ontology/ontology-dist/race.txt").exists())
                     self.assertTrue((backup / "ontology-dist").is_dir())
                 finally:
@@ -445,13 +479,13 @@ class TestOutputRouting(unittest.TestCase):
 
                 swapped = False
                 try:
-                    with mock.patch.object(
-                        managed_surface, "_configured_root", side_effect=swap_parent
+                    with (
+                        mock.patch.object(
+                            managed_surface, "_configured_root", side_effect=swap_parent
+                        ),
+                        self.assertRaises(RocsCliError),
                     ):
-                        with self.assertRaises(RocsCliError):
-                            managed_surface.clear_managed_output_root(
-                                repo, logical, remove_root=True
-                            )
+                        managed_surface.clear_managed_output_root(repo, logical, remove_root=True)
                     self.assertFalse((repo / "ontology/ontology-dist").exists())
                     self.assertTrue((backup / "ontology-dist" / ROCS_OUTPUT_MARKER).is_file())
                 finally:
@@ -514,17 +548,16 @@ class TestOutputRouting(unittest.TestCase):
                 str(outside),
             ]
             for value in cases:
-                with self.subTest(value=value), mock.patch.dict(
-                    os.environ, {"ROCS_OUTPUT_ROOT": value}, clear=False
+                with (
+                    self.subTest(value=value),
+                    mock.patch.dict(os.environ, {"ROCS_OUTPUT_ROOT": value}, clear=False),
                 ):
                     self.assertEqual(_run(["validate", "--repo", str(repo)]), 1)
             self.assertFalse(outside.exists())
             self.assertFalse((repo / "ontology/dist").exists())
 
             absolute = repo / "governance/absolute-output"
-            with mock.patch.dict(
-                os.environ, {"ROCS_OUTPUT_ROOT": str(absolute)}, clear=False
-            ):
+            with mock.patch.dict(os.environ, {"ROCS_OUTPUT_ROOT": str(absolute)}, clear=False):
                 self.assertEqual(_run(["validate", "--repo", str(repo)]), 0)
                 self.assertEqual(_run(["cleanup", "--repo", str(repo)]), 0)
             self.assertEqual(
@@ -552,7 +585,9 @@ class TestOutputRouting(unittest.TestCase):
             nonempty = repo / "governance/nonempty"
             nonempty.mkdir(parents=True)
             (nonempty / "owned.txt").write_text("not ROCS\n", "utf-8")
-            with mock.patch.dict(os.environ, {"ROCS_OUTPUT_ROOT": "governance/nonempty"}, clear=False):
+            with mock.patch.dict(
+                os.environ, {"ROCS_OUTPUT_ROOT": "governance/nonempty"}, clear=False
+            ):
                 self.assertEqual(_run(["validate", "--repo", str(repo)]), 1)
             self.assertEqual((nonempty / "owned.txt").read_text("utf-8"), "not ROCS\n")
 

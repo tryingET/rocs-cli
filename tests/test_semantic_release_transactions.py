@@ -9,17 +9,18 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import override
 from unittest import mock
 
-from rocs_cli.semantic_release_protocol import jcs_bytes, validate_object
-from rocs_cli.semantic_release_models import CheckedReleaseObject
 import rocs_cli.semantic_release_transactions as transaction_module
+from rocs_cli.semantic_release_models import CheckedReleaseObject
+from rocs_cli.semantic_release_protocol import validate_object
 from rocs_cli.semantic_release_transactions import (
+    SANDBOX_PREFIX,
     BlockedRecordError,
     CasMismatchError,
     EffectIndeterminateError,
     ReplayError,
-    SANDBOX_PREFIX,
     SandboxTransaction,
     SandboxTransactionError,
     SemanticReleaseSandboxStore,
@@ -31,10 +32,12 @@ PACKET = ROOT / "docs" / "project" / "semantic-release-v0"
 
 class SemanticReleaseTransactionTests(unittest.TestCase):
     @classmethod
+    @override
     def setUpClass(cls) -> None:
         golden = json.loads((PACKET / "golden-fixtures.json").read_text(encoding="utf-8"))
         cls.instances = [record["instance"] for record in golden["records"]]
 
+    @override
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.base = Path(self.temp.name)
@@ -43,6 +46,7 @@ class SemanticReleaseTransactionTests(unittest.TestCase):
         self.first = validate_object(self.instances[0])
         self.second = validate_object(self.instances[1])
 
+    @override
     def tearDown(self) -> None:
         self.temp.cleanup()
 
@@ -53,13 +57,16 @@ class SemanticReleaseTransactionTests(unittest.TestCase):
         transaction_id: str = "tx-1",
         replay_key: str = "replay-1",
         revision: int | None = None,
-        head_digest: str | None | object = ...,
+        head_digest: str | object | None = ...,
     ) -> SandboxTransaction:
         head = self.store.current_head()
-        expected_revision = (0 if head is None else head["revision"]) if revision is None else revision
+        expected_revision = (
+            (0 if head is None else head["revision"]) if revision is None else revision
+        )
         if head_digest is ...:
             expected_head = None if head is None else head["head_digest"]
         else:
+            assert head_digest is None or isinstance(head_digest, str)
             expected_head = head_digest
         return SandboxTransaction(
             transaction_id, replay_key, expected_revision, expected_head, record or self.first
@@ -89,13 +96,18 @@ class SemanticReleaseTransactionTests(unittest.TestCase):
         self.assertNotIn(topology["history"], topology["active"].parents)
         first_receipt = self.store.apply(self.transaction())
         first_head = self.store.current_head()
+        assert first_head is not None
         self.assertEqual(first_head["revision"], 1)
         self.assertFalse(first_receipt["production_authorized"])
-        history_before = {path.name: path.read_bytes() for path in self.store.history_root.iterdir()}
-        second_receipt = self.store.apply(self.transaction(
-            self.second, transaction_id="tx-2", replay_key="replay-2"
-        ))
-        self.assertEqual(self.store.current_head()["revision"], 2)
+        history_before = {
+            path.name: path.read_bytes() for path in self.store.history_root.iterdir()
+        }
+        second_receipt = self.store.apply(
+            self.transaction(self.second, transaction_id="tx-2", replay_key="replay-2")
+        )
+        head = self.store.current_head()
+        assert head is not None
+        self.assertEqual(head["revision"], 2)
         self.assertEqual(second_receipt["prior_head_digest"], first_head["head_digest"])
         for name, raw in history_before.items():
             self.assertEqual((self.store.history_root / name).read_bytes(), raw)
@@ -118,8 +130,13 @@ class SemanticReleaseTransactionTests(unittest.TestCase):
         for category in ("revoked", "superseded"):
             with self.subTest(category=category):
                 root = self.base / f"{SANDBOX_PREFIX}{category}"
-                kwargs = {f"{category}_record_digests": [self.first.computed_digest]}
-                store = SemanticReleaseSandboxStore.create(root, **kwargs)
+                blocked = [self.first.computed_digest]
+                if category == "revoked":
+                    store = SemanticReleaseSandboxStore.create(root, revoked_record_digests=blocked)
+                else:
+                    store = SemanticReleaseSandboxStore.create(
+                        root, superseded_record_digests=blocked
+                    )
                 tx = SandboxTransaction("tx", "replay", 0, None, self.first)
                 before = self._snapshot_root(root)
                 with self.assertRaises(BlockedRecordError):
@@ -150,7 +167,9 @@ class SemanticReleaseTransactionTests(unittest.TestCase):
                 recovered = store.recover()
                 self.assertEqual(recovered.status, "completed_commit")
                 self.assertEqual(store.recover().status, "no_pending_transaction")
-                self.assertEqual(store.current_head()["revision"], 1)
+                head = store.current_head()
+                assert head is not None
+                self.assertEqual(head["revision"], 1)
                 self.assertEqual(len(list(store.history_root.iterdir())), 1)
                 self.assertEqual(len(list(store.receipt_root.iterdir())), 1)
                 with self.assertRaises(ReplayError):
@@ -176,6 +195,7 @@ store.apply(SandboxTransaction('tx-crash','replay-crash',0,None,record),fault='p
         self.assertEqual(child.returncode, 91)
         reopened = SemanticReleaseSandboxStore(self.root)
         recovered_head = reopened.current_head()  # reader lock completes recovery before exposure
+        assert recovered_head is not None
         self.assertEqual(recovered_head["revision"], 1)
         self.assertEqual(len(list(reopened.receipt_root.iterdir())), 1)
         self.assertEqual(reopened.recover().status, "no_pending_transaction")
@@ -183,7 +203,9 @@ store.apply(SandboxTransaction('tx-crash','replay-crash',0,None,record),fault='p
             "tx-next", "replay-next", 1, recovered_head["head_digest"], self.second
         )
         reopened.apply(next_tx)
-        self.assertEqual(reopened.current_head()["revision"], 2)
+        head = reopened.current_head()
+        assert head is not None
+        self.assertEqual(head["revision"], 2)
         self.assert_clean_pending(reopened)
 
     def test_unknown_partial_state_fails_closed_and_retains_journal(self) -> None:
@@ -255,9 +277,11 @@ store.apply(SandboxTransaction('tx-crash','replay-crash',0,None,record),fault='p
             original_replace(path, raw)
 
         try:
-            with mock.patch.object(transaction_module, "_replace", replace_after_swap):
-                with self.assertRaisesRegex(SandboxTransactionError, "identity drift"):
-                    self.store.apply(self.transaction())
+            with (
+                mock.patch.object(transaction_module, "_replace", replace_after_swap),
+                self.assertRaisesRegex(SandboxTransactionError, "identity drift"),
+            ):
+                self.store.apply(self.transaction())
             self.assertFalse(self.store.head_path.exists())
             self.assertEqual(list(self.store.history_root.iterdir()), [])
             self.assertEqual(list(self.store.receipt_root.iterdir()), [])

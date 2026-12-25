@@ -1,4 +1,3 @@
-import io
 import json
 import os
 import shutil
@@ -6,17 +5,11 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
-from rich.console import Console
+from _cli_support import _parse_json, _run_capture, _write
 
-from rocs_cli import __main__ as cli
-import rocs_cli.cli as cli_mod
 from rocs_cli.workspace import _project_path_from_remote_url, git_rev_sha
-
-
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, "utf-8")
 
 
 class _Env:
@@ -29,7 +22,7 @@ class _Env:
             self._prev[k] = os.environ.get(k)
             os.environ[k] = v
 
-    def __exit__(self, exc_type, exc, tb) -> None:  # noqa: ANN001
+    def __exit__(self, exc_type, exc, tb) -> None:
         for k, prev in self._prev.items():
             if prev is None:
                 os.environ.pop(k, None)
@@ -37,31 +30,13 @@ class _Env:
                 os.environ[k] = prev
 
 
-def _run(argv: list[str]) -> int:
-    try:
-        cli.main(argv)
-    except SystemExit as e:
-        return int(e.code or 0)
-    return 0
-
-
-def _run_capture(argv: list[str]) -> tuple[int, str]:
-    buf = io.StringIO()
-    prev_console = cli_mod.console
-    cli_mod.console = Console(file=buf, force_terminal=False, color_system=None, width=200)
-    try:
-        code = _run(argv)
-    finally:
-        cli_mod.console = prev_console
-    return code, buf.getvalue()
-
-
-def _parse_json(out: str) -> dict:
-    return json.loads(out.strip())
-
-
 def _git(repo: Path, args: list[str]) -> None:
-    subprocess.run(["git", "-C", str(repo), *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 def _init_workspace_repo(
@@ -95,10 +70,12 @@ def _init_workspace_repo(
 
 
 def _git_out(repo: Path, args: list[str]) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
 
 
-def _validate_receipt(repo: Path) -> dict:
+def _validate_receipt(repo: Path) -> dict[str, Any]:
     """The validate authority receipt, whether written standalone or aggregated by command."""
     payload = json.loads((repo / "ontology" / "dist" / "authority-receipt.json").read_text("utf-8"))
     if "commands" not in payload:
@@ -173,13 +150,17 @@ class TestWorkspaceResolution(unittest.TestCase):
 
             self.assertEqual(code, 0)
             payload = _parse_json(out)
-            dep_layer = [x for x in payload["layers"] if x["name"] == "dep"][0]
+            dep_layer = next(x for x in payload["layers"] if x["name"] == "dep")
             self.assertEqual(dep_layer["source"], "workspace")
 
     def test_remote_url_parser_handles_urls_with_port(self) -> None:
         cases = {
-            "ssh://git@192.168.161.10:2224/ai-society/core/ontology-kernel.git": "ai-society/core/ontology-kernel",
-            "https://token@192.168.161.10:8929/ai-society/softwareco/ontology.git": "ai-society/softwareco/ontology",
+            "ssh://git@192.168.161.10:2224/ai-society/core/ontology-kernel.git": (
+                "ai-society/core/ontology-kernel"
+            ),
+            "https://token@192.168.161.10:8929/ai-society/softwareco/ontology.git": (
+                "ai-society/softwareco/ontology"
+            ),
             "git@192.168.161.10:ai-society/core/rocs-cli.git": "ai-society/core/rocs-cli",
         }
         for remote_url, want in cases.items():
@@ -192,7 +173,9 @@ class TestWorkspaceResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             ws = td_path / "ws"
-            _init_workspace_repo(ws / "core" / "dep", project_path=project_path, tag="v1", make_mismatch=False)
+            _init_workspace_repo(
+                ws / "core" / "dep", project_path=project_path, tag="v1", make_mismatch=False
+            )
             repo = _mk_rocs_repo(td_path, locator=locator)
 
             code, out = _run_capture(
@@ -210,7 +193,7 @@ class TestWorkspaceResolution(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             payload = _parse_json(out)
-            dep = [x for x in payload["layers"] if x["name"] == "dep"][0]
+            dep = next(x for x in payload["layers"] if x["name"] == "dep")
             self.assertEqual(dep["source"], "workspace")
 
     def test_workspace_repo_locator_resolves_root_layout_ontology_repo_src(self) -> None:
@@ -243,9 +226,11 @@ class TestWorkspaceResolution(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             payload = _parse_json(out)
-            dep = [x for x in payload["layers"] if x["name"] == "dep"][0]
+            dep = next(x for x in payload["layers"] if x["name"] == "dep")
             self.assertEqual(dep["source"], "workspace")
-            self.assertEqual(dep["src_root"], str((ws / "holdingco" / "ontology" / "src").resolve()))
+            self.assertEqual(
+                dep["src_root"], str((ws / "holdingco" / "ontology" / "src").resolve())
+            )
 
     def test_repo_locator_uses_workspace_layout_without_origin_match(self) -> None:
         project_path = "core/dep"
@@ -277,7 +262,7 @@ class TestWorkspaceResolution(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             payload = _parse_json(out)
-            dep = [x for x in payload["layers"] if x["name"] == "dep"][0]
+            dep = next(x for x in payload["layers"] if x["name"] == "dep")
             self.assertEqual(dep["source"], "workspace")
 
     def test_repo_locator_does_not_strip_arbitrary_prefix_segments(self) -> None:
@@ -285,7 +270,9 @@ class TestWorkspaceResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             ws = td_path / "ws"
-            _init_workspace_repo(ws / "bar" / "repo", project_path="bar/repo", tag="v1", make_mismatch=False)
+            _init_workspace_repo(
+                ws / "bar" / "repo", project_path="bar/repo", tag="v1", make_mismatch=False
+            )
             repo = _mk_rocs_repo(td_path, locator=locator)
 
             code, out = _run_capture(
@@ -343,11 +330,22 @@ class TestWorkspaceResolution(unittest.TestCase):
             self.assertEqual((src / "system4d.yaml").read_text("utf-8"), "system4d: {}\n")
             self.assertEqual(_git_out(dep, ["status", "--porcelain"]), "")
 
-    def _strict_resolve(self, td_path: Path, ws: Path, locator: str) -> dict:
+    def _strict_resolve(self, td_path: Path, ws: Path, locator: str) -> dict[str, Any]:
         repo = _mk_rocs_repo(td_path, locator=locator)
         with _Env(ROCS_CACHE_DIR=str(td_path / "cache")):
-            code, out = _run_capture(["resolve", "--repo", str(repo), "--resolve-refs", "--workspace-root",
-                                      str(ws), "--workspace-ref-mode", "strict", "--json"])
+            code, out = _run_capture(
+                [
+                    "resolve",
+                    "--repo",
+                    str(repo),
+                    "--resolve-refs",
+                    "--workspace-root",
+                    str(ws),
+                    "--workspace-ref-mode",
+                    "strict",
+                    "--json",
+                ]
+            )
         self.assertEqual(code, 0, out)
         return next(layer for layer in _parse_json(out)["layers"] if layer["name"] == "dep")
 
@@ -355,11 +353,15 @@ class TestWorkspaceResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             ws = td_path / "ws"
-            # make_mismatch commits README.md after the tag: HEAD differs, the ontology tree does not.
-            _init_workspace_repo(ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=True)
+            # make_mismatch moves HEAD with a README edit; the ontology tree is unchanged.
+            _init_workspace_repo(
+                ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=True
+            )
             dep_layer = self._strict_resolve(td_path, ws, "<repo:core/dep@v1>")
             self.assertEqual(dep_layer["source"], "workspace")
-            self.assertEqual(Path(dep_layer["src_root"]), (ws / "core" / "dep" / "ontology" / "src").resolve())
+            self.assertEqual(
+                Path(dep_layer["src_root"]), (ws / "core" / "dep" / "ontology" / "src").resolve()
+            )
             self.assertFalse((td_path / "cache" / "workspace-ref-snapshots").exists())
 
     def test_strict_ignores_uncommitted_ontology_edits_at_the_pinned_commit(self) -> None:
@@ -371,13 +373,29 @@ class TestWorkspaceResolution(unittest.TestCase):
             _write(dep / "ontology" / "src" / "system4d.yaml", "system4d: {uncommitted: true}\n")
             dep_layer = self._strict_resolve(td_path, ws, "<repo:core/dep@v1>")
             self.assertEqual(dep_layer["source"], "workspace_ref_snapshot")
-            self.assertEqual((Path(dep_layer["src_root"]) / "system4d.yaml").read_text("utf-8"), "system4d: {}\n")
+            self.assertEqual(
+                (Path(dep_layer["src_root"]) / "system4d.yaml").read_text("utf-8"), "system4d: {}\n"
+            )
 
-    def _resolve(self, td_path: Path, ws: Path, locator: str, mode: str, *extra: str) -> tuple[int, dict]:
+    def _resolve(
+        self, td_path: Path, ws: Path, locator: str, mode: str, *extra: str
+    ) -> tuple[int, dict[str, Any]]:
         repo = _mk_rocs_repo(td_path, locator=locator)
         with _Env(ROCS_CACHE_DIR=str(td_path / "cache")):
-            code, out = _run_capture(["resolve", "--repo", str(repo), "--resolve-refs", "--workspace-root",
-                                      str(ws), "--workspace-ref-mode", mode, "--json", *extra])
+            code, out = _run_capture(
+                [
+                    "resolve",
+                    "--repo",
+                    str(repo),
+                    "--resolve-refs",
+                    "--workspace-root",
+                    str(ws),
+                    "--workspace-ref-mode",
+                    mode,
+                    "--json",
+                    *extra,
+                ]
+            )
         return code, _parse_json(out)
 
     def test_strict_fails_closed_on_an_ignored_nested_ontology_repo(self) -> None:
@@ -397,10 +415,20 @@ class TestWorkspaceResolution(unittest.TestCase):
             _git(outer, ["add", "-f", "ontology/.gitkeep"])
             _git(outer, ["commit", "-qm", "init"])
             _git(outer, ["tag", "v1"])
-            _init_workspace_repo(outer / "ontology", project_path="holdingco/ontology", tag="v1",
-                                 make_mismatch=False, layout="root")
+            _init_workspace_repo(
+                outer / "ontology",
+                project_path="holdingco/ontology",
+                tag="v1",
+                make_mismatch=False,
+                layout="root",
+            )
             _write(outer / "ontology" / "src" / "system4d.yaml", "system4d: {uncommitted: true}\n")
-            self.assertEqual(_git_out(outer, ["status", "--porcelain", "--untracked-files=all", "--", "ontology"]), "")
+            self.assertEqual(
+                _git_out(
+                    outer, ["status", "--porcelain", "--untracked-files=all", "--", "ontology"]
+                ),
+                "",
+            )
 
             code, payload = self._resolve(td_path, ws, "<repo:holdingco@v1>", "strict")
             self.assertEqual(code, 1)
@@ -423,7 +451,10 @@ class TestWorkspaceResolution(unittest.TestCase):
             dep = ws / "core" / "dep"
             _init_workspace_repo(dep, project_path="core/dep", tag="v1", make_mismatch=False)
             _write(dep / ".git" / "info" / "exclude", "ontology/src/reference/\n")
-            _write(dep / "ontology" / "src" / "reference" / "concepts" / "core.Ghost.md", "---\nont: {}\n---\n")
+            _write(
+                dep / "ontology" / "src" / "reference" / "concepts" / "core.Ghost.md",
+                "---\nont: {}\n---\n",
+            )
             self.assertEqual(_git_out(dep, ["status", "--porcelain", "--untracked-files=all"]), "")
             dep_layer = self._strict_resolve(td_path, ws, "<repo:core/dep@v1>")
             self.assertEqual(dep_layer["source"], "workspace_ref_snapshot")
@@ -458,7 +489,9 @@ class TestWorkspaceResolution(unittest.TestCase):
             td_path = Path(td)
             ws = td_path / "ws"
             dep = ws / "core" / "dep"
-            _init_workspace_repo(dep, project_path="core/dep", tag="v1", make_mismatch=False, layout="root")
+            _init_workspace_repo(
+                dep, project_path="core/dep", tag="v1", make_mismatch=False, layout="root"
+            )
             _write(dep / ".git" / "info" / "exclude", "dist/\n.venv/\n")
             _write(dep / "dist" / "summary.json", "{}\n")
             _write(dep / ".venv" / "pyvenv.cfg", "home = /usr\n")
@@ -472,8 +505,13 @@ class TestWorkspaceResolution(unittest.TestCase):
         _git(outer, ["init", "-q"])
         _git(outer, ["config", "user.email", "test@example.invalid"])
         _git(outer, ["config", "user.name", "test"])
-        _init_workspace_repo(outer / "ontology", project_path="softwareco/ontology", tag="v0",
-                             make_mismatch=False, layout="root")
+        _init_workspace_repo(
+            outer / "ontology",
+            project_path="softwareco/ontology",
+            tag="v0",
+            make_mismatch=False,
+            layout="root",
+        )
         pinned = _git_out(outer / "ontology", ["rev-parse", "HEAD"])
         _git(outer, ["update-index", "--add", "--cacheinfo", f"160000,{pinned},ontology"])
         _git(outer, ["commit", "-qm", "pin ontology"])
@@ -485,7 +523,9 @@ class TestWorkspaceResolution(unittest.TestCase):
             td_path = Path(td)
             ws = td_path / "ws"
             outer, pinned = self._submodule_workspace(ws)
-            code, payload = self._resolve(td_path, ws, "<repo:softwareco@v1>", "strict", "--show-resolve-details")
+            code, payload = self._resolve(
+                td_path, ws, "<repo:softwareco@v1>", "strict", "--show-resolve-details"
+            )
             self.assertEqual(code, 0, payload)
             dep_layer = next(layer for layer in payload["layers"] if layer["name"] == "dep")
             self.assertEqual(dep_layer["source"], "workspace")
@@ -493,7 +533,9 @@ class TestWorkspaceResolution(unittest.TestCase):
             binding = dep_layer["details"]["workspace"]["binding"]
             self.assertEqual(binding["submodule_commit"], pinned)
             # The bound tree is the pinned commit's tree, never the gitlink's commit id.
-            self.assertEqual(binding["tree"], _git_out(outer / "ontology", ["rev-parse", f"{pinned}^{{tree}}"]))
+            self.assertEqual(
+                binding["tree"], _git_out(outer / "ontology", ["rev-parse", f"{pinned}^{{tree}}"])
+            )
 
     def test_strict_reads_the_submodule_pin_when_the_nested_clone_moved(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -504,7 +546,9 @@ class TestWorkspaceResolution(unittest.TestCase):
             _git(outer / "ontology", ["commit", "-qam", "moved past the pin"])
             dep_layer = self._strict_resolve(td_path, ws, "<repo:softwareco@v1>")
             self.assertEqual(dep_layer["source"], "workspace_ref_snapshot")
-            self.assertEqual((Path(dep_layer["src_root"]) / "system4d.yaml").read_text("utf-8"), "system4d: {}\n")
+            self.assertEqual(
+                (Path(dep_layer["src_root"]) / "system4d.yaml").read_text("utf-8"), "system4d: {}\n"
+            )
 
     def test_strict_fails_closed_when_the_submodule_clone_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -536,7 +580,9 @@ class TestWorkspaceResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             ws = td_path / "ws"
-            _init_workspace_repo(ws / "core" / "dep", project_path=project_path, tag="v1", make_mismatch=True)
+            _init_workspace_repo(
+                ws / "core" / "dep", project_path=project_path, tag="v1", make_mismatch=True
+            )
             repo = _mk_rocs_repo(td_path, locator=locator)
 
             code, out = _run_capture(
@@ -591,7 +637,9 @@ class TestWorkspaceResolution(unittest.TestCase):
             payload = _parse_json(out)
             self.assertEqual(payload.get("ok"), False)
             self.assertIn("no longer supported", payload.get("error", {}).get("message", ""))
-            self.assertIn("<repo:ai-society/core/dep@v1>", payload.get("error", {}).get("message", ""))
+            self.assertIn(
+                "<repo:ai-society/core/dep@v1>", payload.get("error", {}).get("message", "")
+            )
 
     def test_build_fails_closed_on_invalid_dependency_layer(self) -> None:
         project_path = "core/dep"
@@ -690,8 +738,12 @@ class TestWorkspaceResolution(unittest.TestCase):
             self.assertEqual(code, 1)
             payload = _parse_json(out)
             self.assertEqual(payload.get("ok"), False)
-            self.assertIn("ONT003", {finding.get("rule_id") for finding in payload.get("findings") or []})
-            self.assertIn("ONT004", {finding.get("rule_id") for finding in payload.get("findings") or []})
+            self.assertIn(
+                "ONT003", {finding.get("rule_id") for finding in payload.get("findings") or []}
+            )
+            self.assertIn(
+                "ONT004", {finding.get("rule_id") for finding in payload.get("findings") or []}
+            )
 
     def test_build_authority_receipt_captures_workspace_repo_resolution(self) -> None:
         project_path = "core/dep"
@@ -699,7 +751,9 @@ class TestWorkspaceResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             ws = td_path / "ws"
-            _init_workspace_repo(ws / "core" / "dep", project_path=project_path, tag="v1", make_mismatch=False)
+            _init_workspace_repo(
+                ws / "core" / "dep", project_path=project_path, tag="v1", make_mismatch=False
+            )
             repo = _mk_rocs_repo(td_path, locator=locator)
 
             with _Env(ROCS_CI_PROFILE="branch-ci"):
@@ -714,8 +768,12 @@ class TestWorkspaceResolution(unittest.TestCase):
                     ]
                 )
             self.assertEqual(code, 0)
-            aggregate = json.loads((repo / "ontology" / "dist" / "authority-receipt.json").read_text("utf-8"))
-            receipt = json.loads((repo / "ontology" / "dist" / "authority-receipt.build.json").read_text("utf-8"))
+            aggregate = json.loads(
+                (repo / "ontology" / "dist" / "authority-receipt.json").read_text("utf-8")
+            )
+            receipt = json.loads(
+                (repo / "ontology" / "dist" / "authority-receipt.build.json").read_text("utf-8")
+            )
             self.assertEqual(aggregate.get("last_command"), "build")
             self.assertIn("build", aggregate.get("commands", {}))
             self.assertEqual(receipt.get("command"), "build")
@@ -725,7 +783,7 @@ class TestWorkspaceResolution(unittest.TestCase):
             self.assertEqual(receipt.get("authoritative"), True)
             self.assertEqual(receipt.get("resolve_refs_requested"), True)
             self.assertEqual(sorted(receipt.get("locator_kinds_present") or []), ["path", "repo"])
-            dep = [x for x in receipt.get("layer_sources") or [] if x.get("name") == "dep"][0]
+            dep = next(x for x in receipt.get("layer_sources") or [] if x.get("name") == "dep")
             self.assertEqual(dep.get("source"), "workspace")
             self.assertEqual(dep.get("locator_kind"), "repo")
 
@@ -735,7 +793,9 @@ class TestWorkspaceResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             ws = td_path / "ws"
-            _init_workspace_repo(ws / "core" / "dep", project_path=project_path, tag="v1", make_mismatch=True)
+            _init_workspace_repo(
+                ws / "core" / "dep", project_path=project_path, tag="v1", make_mismatch=True
+            )
             repo = _mk_rocs_repo(td_path, locator=locator)
 
             code, _out = _run_capture(
@@ -751,7 +811,9 @@ class TestWorkspaceResolution(unittest.TestCase):
                 ]
             )
             self.assertEqual(code, 0)
-            receipt = json.loads((repo / "ontology" / "dist" / "authority-receipt.build.json").read_text("utf-8"))
+            receipt = json.loads(
+                (repo / "ontology" / "dist" / "authority-receipt.build.json").read_text("utf-8")
+            )
             self.assertEqual(receipt.get("authority_mode"), "best_effort_workspace_loose")
             self.assertEqual(receipt.get("authoritative"), False)
             self.assertEqual(receipt.get("loose_workspace_ref_layers_used"), 1)
@@ -761,9 +823,16 @@ class TestWorkspaceResolution(unittest.TestCase):
             td_path = Path(td)
             repo = _mk_rocs_repo(td_path, locator="<repo:core/dep@v1>")
             ws = td_path / "ws"
-            _init_workspace_repo(ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=False)
+            _init_workspace_repo(
+                ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=False
+            )
 
-            with _Env(ROCS_CI_PROFILE="branch-ci", ROCS_REPO=str(repo), ROCS_WORKSPACE_ROOT=str(ws), ROCS_CMD="uv run --frozen python -m rocs_cli"):
+            with _Env(
+                ROCS_CI_PROFILE="branch-ci",
+                ROCS_REPO=str(repo),
+                ROCS_WORKSPACE_ROOT=str(ws),
+                ROCS_CMD="uv run --frozen python -m rocs_cli",
+            ):
                 proc = subprocess.run(
                     ["bash", "scripts/ci/full.sh"],
                     check=False,
@@ -771,11 +840,18 @@ class TestWorkspaceResolution(unittest.TestCase):
                     text=True,
                 )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            aggregate = json.loads((repo / "ontology" / "dist" / "authority-receipt.json").read_text("utf-8"))
+            aggregate = json.loads(
+                (repo / "ontology" / "dist" / "authority-receipt.json").read_text("utf-8")
+            )
             self.assertEqual(aggregate.get("last_command"), "build")
             self.assertEqual(sorted(aggregate.get("commands", {}).keys()), ["build", "validate"])
-            self.assertEqual(aggregate.get("command_files", {}).get("validate"), "authority-receipt.validate.json")
-            self.assertEqual(aggregate.get("command_files", {}).get("build"), "authority-receipt.build.json")
+            self.assertEqual(
+                aggregate.get("command_files", {}).get("validate"),
+                "authority-receipt.validate.json",
+            )
+            self.assertEqual(
+                aggregate.get("command_files", {}).get("build"), "authority-receipt.build.json"
+            )
 
     def test_ci_wrapper_defaults_workspace_root_from_home_ai_society(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -783,9 +859,16 @@ class TestWorkspaceResolution(unittest.TestCase):
             home = td_path / "home"
             ws = home / "ai-society"
             repo = _mk_rocs_repo(td_path, locator="<repo:core/dep@v1>")
-            _init_workspace_repo(ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=False)
+            _init_workspace_repo(
+                ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=False
+            )
 
-            with _Env(HOME=str(home), ROCS_CI_PROFILE="branch-ci", ROCS_REPO=str(repo), ROCS_CMD="uv run --frozen python -m rocs_cli"):
+            with _Env(
+                HOME=str(home),
+                ROCS_CI_PROFILE="branch-ci",
+                ROCS_REPO=str(repo),
+                ROCS_CMD="uv run --frozen python -m rocs_cli",
+            ):
                 proc = subprocess.run(
                     ["bash", "scripts/ci/full.sh"],
                     check=False,
@@ -793,7 +876,9 @@ class TestWorkspaceResolution(unittest.TestCase):
                     text=True,
                 )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            aggregate = json.loads((repo / "ontology" / "dist" / "authority-receipt.json").read_text("utf-8"))
+            aggregate = json.loads(
+                (repo / "ontology" / "dist" / "authority-receipt.json").read_text("utf-8")
+            )
             self.assertEqual(sorted(aggregate.get("commands", {}).keys()), ["build", "validate"])
 
     def test_ci_wrapper_branch_ci_defaults_workspace_matching_to_strict(self) -> None:
@@ -801,10 +886,15 @@ class TestWorkspaceResolution(unittest.TestCase):
             td_path = Path(td)
             repo = _mk_rocs_repo(td_path, locator="<repo:core/dep@v1>")
             ws = td_path / "ws"
-            _init_workspace_repo(ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=True)
+            _init_workspace_repo(
+                ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=True
+            )
             # Strict is observable: once ontology content moved past v1, the tag's bytes resolve
             # from a snapshot, not the checkout.
-            _write(ws / "core" / "dep" / "ontology" / "src" / "system4d.yaml", "system4d: {moved: true}\n")
+            _write(
+                ws / "core" / "dep" / "ontology" / "src" / "system4d.yaml",
+                "system4d: {moved: true}\n",
+            )
             _git(ws / "core" / "dep", ["commit", "-qam", "moved past v1"])
 
             with _Env(
@@ -827,7 +917,10 @@ class TestWorkspaceResolution(unittest.TestCase):
             self.assertEqual([layer["source"] for layer in dep], ["workspace_ref_snapshot"])
             tagged = _git_out(ws / "core" / "dep", ["rev-parse", "v1^{commit}"])
             tree = _git_out(ws / "core" / "dep", ["rev-parse", "v1:ontology"])
-            self.assertEqual(dep[0]["binding"], {"ontology_tree": tree, "requested_ref": "v1", "resolved_commit": tagged})
+            self.assertEqual(
+                dep[0]["binding"],
+                {"ontology_tree": tree, "requested_ref": "v1", "resolved_commit": tagged},
+            )
 
     def test_ci_wrapper_local_dev_defaults_to_path_layers_only(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -846,22 +939,31 @@ class TestWorkspaceResolution(unittest.TestCase):
                     text=True,
                 )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            aggregate = json.loads((repo / "ontology" / "dist" / "authority-receipt.json").read_text("utf-8"))
+            aggregate = json.loads(
+                (repo / "ontology" / "dist" / "authority-receipt.json").read_text("utf-8")
+            )
             self.assertEqual(sorted(aggregate.get("commands", {}).keys()), ["build", "validate"])
             build_receipt = aggregate["commands"]["build"]
             self.assertEqual(build_receipt.get("resolve_refs_requested"), False)
             self.assertEqual(build_receipt.get("authority_mode"), "local_only")
-            self.assertEqual([layer.get("kind") for layer in build_receipt.get("layer_sources") or []], ["path"])
+            self.assertEqual(
+                [layer.get("kind") for layer in build_receipt.get("layer_sources") or []], ["path"]
+            )
 
     def test_ci_wrapper_local_dev_opt_in_defaults_workspace_matching_to_strict(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             repo = _mk_rocs_repo(td_path, locator="<repo:core/dep@v1>")
             ws = td_path / "ws"
-            _init_workspace_repo(ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=True)
+            _init_workspace_repo(
+                ws / "core" / "dep", project_path="core/dep", tag="v1", make_mismatch=True
+            )
             # Strict is observable: once ontology content moved past v1, the tag's bytes resolve
             # from a snapshot, not the checkout.
-            _write(ws / "core" / "dep" / "ontology" / "src" / "system4d.yaml", "system4d: {moved: true}\n")
+            _write(
+                ws / "core" / "dep" / "ontology" / "src" / "system4d.yaml",
+                "system4d: {moved: true}\n",
+            )
             _git(ws / "core" / "dep", ["commit", "-qam", "moved past v1"])
 
             with _Env(
@@ -885,7 +987,10 @@ class TestWorkspaceResolution(unittest.TestCase):
             self.assertEqual([layer["source"] for layer in dep], ["workspace_ref_snapshot"])
             tagged = _git_out(ws / "core" / "dep", ["rev-parse", "v1^{commit}"])
             tree = _git_out(ws / "core" / "dep", ["rev-parse", "v1:ontology"])
-            self.assertEqual(dep[0]["binding"], {"ontology_tree": tree, "requested_ref": "v1", "resolved_commit": tagged})
+            self.assertEqual(
+                dep[0]["binding"],
+                {"ontology_tree": tree, "requested_ref": "v1", "resolved_commit": tagged},
+            )
 
 
 if __name__ == "__main__":

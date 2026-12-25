@@ -6,22 +6,26 @@ materialization, activation, delivery, rollback, owner-store, or shell/network
 operation.  Full authority-graph transition conformance remains independently
 verified by the accepted Python and Node fixture validators.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
 import re
-import unicodedata
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any
 
 from rocs_cli.semantic_release_models import (
-    DIGEST_SPECS, CheckedReleaseObject, checked_type,
+    DIGEST_SPECS,
+    CheckedReleaseObject,
+    checked_type,
 )
 from rocs_cli.semantic_release_schema import SCHEMA_SHA256, schema_bytes
+from rocs_cli.unicode15 import normalize
 
 SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 PROTOCOL_ID = "https://ai-society.local/rocs/semantic-release-v0/protocol.schema.json"
@@ -31,6 +35,7 @@ MAX_JSON_DEPTH = 64
 EXPECTED_PROTOCOL_TYPES = 54
 LIVE_ACQUISITION_IMPLEMENTED = False
 RUNTIME_CAPABILITIES = ("canonicalize", "schema_validate", "digest_verify")
+
 
 class SemanticReleaseProtocolError(ValueError):
     """Malformed bytes, schema drift, validation failure, or digest mismatch."""
@@ -69,7 +74,7 @@ def _reject_ijson(value: Any, path: str = "") -> None:
     if value is None or type(value) is bool:
         return
     if type(value) is str:
-        if unicodedata.normalize("NFC", value) != value:
+        if normalize("NFC", value) != value:
             raise SemanticReleaseProtocolError(f"non-NFC string at {path or '/'}")
         if any(
             0xD800 <= ord(character) <= 0xDFFF
@@ -100,11 +105,10 @@ def _reject_ijson(value: Any, path: str = "") -> None:
 
 
 def _depth(value: Any) -> int:
-    if type(value) is dict:
-        return 1 + max((_depth(child) for child in value.values()), default=0)
-    if type(value) is list:
-        return 1 + max((_depth(child) for child in value), default=0)
-    return 0
+    if type(value) not in (dict, list):
+        return 0
+    children = value.values() if type(value) is dict else value
+    return 1 + max((_depth(child) for child in children), default=0)
 
 
 def strict_json_loads(raw: bytes) -> Any:
@@ -180,15 +184,17 @@ def jcs_bytes(value: Any) -> bytes:
 
 def domain_digest(domain: str, payload: bytes) -> str:
     allowed = {f"semantic-release.{suffix}.v0" for suffix, _field in DIGEST_SPECS.values()}
-    allowed.update({
-        "semantic-release.approval-action.v0",
-        "semantic-release.authority-fact.v0",
-        "semantic-release.compatibility-change.v0",
-        "semantic-release.owner-acquisition-capability.v0",
-        "semantic-release.owner-store-freshness-cas.v0",
-        "semantic-release.raw-blob.v0",
-        "semantic-release.semantic-payload.v0",
-    })
+    allowed.update(
+        {
+            "semantic-release.approval-action.v0",
+            "semantic-release.authority-fact.v0",
+            "semantic-release.compatibility-change.v0",
+            "semantic-release.owner-acquisition-capability.v0",
+            "semantic-release.owner-store-freshness-cas.v0",
+            "semantic-release.raw-blob.v0",
+            "semantic-release.semantic-payload.v0",
+        }
+    )
     if domain not in allowed:
         raise SemanticReleaseProtocolError(f"unsupported semantic-release digest domain: {domain}")
     return "sha256:" + hashlib.sha256(domain.encode("ascii") + b"\0" + payload).hexdigest()
@@ -199,7 +205,7 @@ def _pointer(value: str) -> str:
 
 
 def _same(left: Any, right: Any) -> bool:
-    return type(left) is type(right) and left == right
+    return type(left) is type(right) and bool(left == right)
 
 
 @lru_cache(maxsize=1)
@@ -211,7 +217,11 @@ def _schema_root() -> dict[str, Any]:
         raise SemanticReleaseProtocolError("embedded schema identity mismatch")
     definitions = value.get("$defs")
     branches = value.get("oneOf")
-    if type(definitions) is not dict or type(branches) is not list or len(branches) != EXPECTED_PROTOCOL_TYPES:
+    if (
+        type(definitions) is not dict
+        or type(branches) is not list
+        or len(branches) != EXPECTED_PROTOCOL_TYPES
+    ):
         raise SemanticReleaseProtocolError("embedded schema inventory mismatch")
     for branch in branches:
         _resolve(branch, value)
@@ -235,7 +245,9 @@ def _resolve(schema: dict[str, Any], root: dict[str, Any]) -> dict[str, Any]:
     return definition
 
 
-def _validate(instance: Any, schema: dict[str, Any], root: dict[str, Any], path: str) -> list[ValidationIssue]:
+def _validate(
+    instance: Any, schema: dict[str, Any], root: dict[str, Any], path: str
+) -> list[ValidationIssue]:
     schema = _resolve(schema, root)
     if "oneOf" in schema:
         branches = [_validate(instance, branch, root, path) for branch in schema["oneOf"]]
@@ -268,7 +280,9 @@ def _validate(instance: Any, schema: dict[str, Any], root: dict[str, Any], path:
         if schema.get("additionalProperties") is False:
             for key in instance:
                 if key not in properties:
-                    issues.append(ValidationIssue(path, "additionalProperties", f"forbidden property: {key}"))
+                    issues.append(
+                        ValidationIssue(path, "additionalProperties", f"forbidden property: {key}")
+                    )
         for key, subschema in properties.items():
             if key in instance:
                 issues.extend(_validate(instance[key], subschema, root, f"{path}/{_pointer(key)}"))
@@ -306,9 +320,7 @@ def _schema_const(node: dict[str, Any], root: dict[str, Any]) -> str | None:
         return direct
     found = {_schema_const(branch, root) for branch in node.get("oneOf", [])}
     found.discard(None)
-    if len(found) == 1:
-        return found.pop()
-    return None
+    return found.pop() if len(found) == 1 else None
 
 
 @lru_cache(maxsize=1)
@@ -363,30 +375,35 @@ def _typed_digest(domain: str, value: Any) -> str:
 
 
 def _check_derived_digests(value: dict[str, Any], path: str) -> None:
+    def mismatch(field: str) -> SemanticReleaseProtocolError:
+        return SemanticReleaseProtocolError(f"derived {field} digest mismatch at {path or '/'}")
+
     schema_name = value.get("schema")
     if schema_name == "semantic-owner-approval.v0":
         expected = _typed_digest("semantic-release.approval-action.v0", value["action"])
         if value["action_digest"] != expected or any(
             vote["approved_action_digest"] != expected for vote in value["votes"]
         ):
-            raise SemanticReleaseProtocolError(f"derived action digest mismatch at {path or '/'}")
+            raise mismatch("action")
     elif schema_name == "semantic-publication-transaction.v0":
         expected = _typed_digest("semantic-release.approval-action.v0", value["approved_action"])
         if value["approved_action_digest"] != expected:
-            raise SemanticReleaseProtocolError(f"derived approved action digest mismatch at {path or '/'}")
+            raise mismatch("approved action")
     elif schema_name == "semantic-compatibility-override.v0":
         expected = _typed_digest("semantic-release.compatibility-change.v0", value["change"])
         if value["change_digest"] != expected:
-            raise SemanticReleaseProtocolError(f"derived compatibility change digest mismatch at {path or '/'}")
+            raise mismatch("compatibility change")
     if schema_name in {
         "semantic-owner-acquisition-capability-pin.v0",
         "semantic-owner-store-read-receipt.v0",
     }:
         fact = {"fact_schema": value["fact_schema"], "fact_value": value["fact_value"]}
         if value["fact_digest"] != _typed_digest("semantic-release.authority-fact.v0", fact):
-            raise SemanticReleaseProtocolError(f"derived authority fact digest mismatch at {path or '/'}")
+            raise mismatch("authority fact")
         capability_keys = (
-            "owner_repository", "acquisition_contract", "acquisition_contract_digest",
+            "owner_repository",
+            "acquisition_contract",
+            "acquisition_contract_digest",
             "acquisition_distribution_digest",
         )
         capability = {key: value[key] for key in capability_keys}
@@ -396,13 +413,23 @@ def _check_derived_digests(value: dict[str, Any], path: str) -> None:
         if value["acquisition_capability_digest"] != _typed_digest(
             "semantic-release.owner-acquisition-capability.v0", capability
         ):
-            raise SemanticReleaseProtocolError(f"derived acquisition capability digest mismatch at {path or '/'}")
+            raise mismatch("acquisition capability")
     if schema_name == "semantic-owner-store-read-receipt.v0":
         token_keys = (
-            "role", "category", "owner_repository", "acquisition_contract",
-            "acquisition_contract_digest", "acquisition_distribution_digest", "store_id",
-            "canonical_store_locator", "store_head_digest", "store_revision",
-            "revocation_head_digest", "fact_schema", "fact_digest", "action_epoch",
+            "role",
+            "category",
+            "owner_repository",
+            "acquisition_contract",
+            "acquisition_contract_digest",
+            "acquisition_distribution_digest",
+            "store_id",
+            "canonical_store_locator",
+            "store_head_digest",
+            "store_revision",
+            "revocation_head_digest",
+            "fact_schema",
+            "fact_digest",
+            "action_epoch",
             "required_action_epoch_floor",
         )
         token = {key: value[key] for key in token_keys}
@@ -411,11 +438,16 @@ def _check_derived_digests(value: dict[str, Any], path: str) -> None:
         if value["freshness_cas_token_digest"] != _typed_digest(
             "semantic-release.owner-store-freshness-cas.v0", token
         ):
-            raise SemanticReleaseProtocolError(f"derived freshness token digest mismatch at {path or '/'}")
+            raise mismatch("freshness token")
     artifact = value.get("artifact")
-    if type(artifact) is dict and type(artifact.get("schema")) is str and "artifact_digest" in value:
-        if artifact["schema"] in DIGEST_SPECS and value["artifact_digest"] != computed_object_digest(artifact):
-            raise SemanticReleaseProtocolError(f"proof artifact digest mismatch at {path or '/'}")
+    if (
+        type(artifact) is dict
+        and type(artifact.get("schema")) is str
+        and "artifact_digest" in value
+        and artifact["schema"] in DIGEST_SPECS
+        and value["artifact_digest"] != computed_object_digest(artifact)
+    ):
+        raise SemanticReleaseProtocolError(f"proof artifact digest mismatch at {path or '/'}")
 
 
 def _check_schema_digest_tree(value: Any, path: str = "") -> None:
@@ -426,13 +458,16 @@ def _check_schema_digest_tree(value: Any, path: str = "") -> None:
             if issues:
                 issue = issues[0]
                 raise SemanticReleaseProtocolError(
-                    f"schema {issue.keyword} at {path + issue.instance_path or '/'}: {issue.message}"
+                    f"schema {issue.keyword} at {path + issue.instance_path or '/'}: "
+                    f"{issue.message}"
                 )
             if schema_name in DIGEST_SPECS:
                 computed = computed_object_digest(value)
                 _suffix, omitted_field = DIGEST_SPECS[schema_name]
                 if omitted_field is not None and value[omitted_field] != computed:
-                    raise SemanticReleaseProtocolError(f"digest mismatch at {path or '/'}: {omitted_field}")
+                    raise SemanticReleaseProtocolError(
+                        f"digest mismatch at {path or '/'}: {omitted_field}"
+                    )
             _check_derived_digests(value, path)
         for key, child in value.items():
             _check_schema_digest_tree(child, f"{path}/{_pointer(key)}")
@@ -461,5 +496,3 @@ def validate_object(instance: Any) -> CheckedReleaseObject:
         canonical_bytes=jcs_bytes(snapshot),
         computed_digest=computed,
     )
-
-

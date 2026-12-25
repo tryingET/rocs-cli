@@ -24,7 +24,9 @@ class PackedDoc:
     text: str
 
 
-def _int_or_error(v: object, *, field: str, minimum: int | None = None, allow_none: bool = False) -> int | None:
+def _int_or_error(
+    v: object, *, field: str, minimum: int | None = None, allow_none: bool = False
+) -> int | None:
     if v is None:
         if allow_none:
             return None
@@ -48,7 +50,7 @@ def _bool_or_error(v: object, *, field: str) -> bool:
     raise RocsCliError(kind="config", message=f"pack.{field} must be a boolean")
 
 
-def _parse_profile_pack_cfg(profile_def: dict | None) -> PackConfig:
+def _parse_profile_pack_cfg(profile_def: dict[str, Any] | None) -> PackConfig:
     if not isinstance(profile_def, dict):
         return PackConfig()
     pack = profile_def.get("pack")
@@ -66,7 +68,9 @@ def _parse_profile_pack_cfg(profile_def: dict | None) -> PackConfig:
             raise RocsCliError(kind="config", message="pack.rel_types must be a list")
         rel_types = {str(x) for x in raw_rel_types if str(x).strip()}
 
-    include_relation_defs = _bool_or_error(pack.get("include_relation_defs"), field="include_relation_defs")
+    include_relation_defs = _bool_or_error(
+        pack.get("include_relation_defs"), field="include_relation_defs"
+    )
     max_docs = _int_or_error(pack.get("max_docs"), field="max_docs", minimum=1, allow_none=True)
     max_bytes = _int_or_error(pack.get("max_bytes"), field="max_bytes", minimum=1, allow_none=True)
 
@@ -85,7 +89,7 @@ def build_pack(
     relations: dict[str, OntDoc],
     root_id: str,
     config: PackConfig,
-) -> tuple[list[PackedDoc], dict]:
+) -> tuple[list[PackedDoc], dict[str, Any]]:
     if root_id not in concepts and root_id not in relations:
         raise KeyError(root_id)
 
@@ -98,7 +102,8 @@ def build_pack(
             if required:
                 raise RocsCliError(
                     kind="usage",
-                    message=f"pack limits exclude requested root doc: {ont_id} (max_docs={config.max_docs})",
+                    message=f"pack limits exclude requested root doc: {ont_id} "
+                    f"(max_docs={config.max_docs})",
                 )
             return False
         raw = doc.raw if doc.raw is not None else doc.path.read_bytes()
@@ -108,7 +113,8 @@ def build_pack(
             if required:
                 raise RocsCliError(
                     kind="usage",
-                    message=f"pack limits exclude requested root doc: {ont_id} (max_bytes={config.max_bytes})",
+                    message=f"pack limits exclude requested root doc: {ont_id} "
+                    f"(max_bytes={config.max_bytes})",
                 )
             return False
         bytes_used += b
@@ -214,7 +220,9 @@ def build_pack(
     return packed, meta
 
 
-def pack_config_from_profile(*, profile_def: dict | None, overrides: dict) -> PackConfig:
+def pack_config_from_profile(
+    *, profile_def: dict[str, Any] | None, overrides: dict[str, Any]
+) -> PackConfig:
     cfg = _parse_profile_pack_cfg(profile_def)
     max_depth = overrides.get("max_depth")
     if max_depth is not None:
@@ -285,4 +293,3 @@ def pack_config_from_profile(*, profile_def: dict | None, overrides: dict) -> Pa
         )
 
     return cfg
-

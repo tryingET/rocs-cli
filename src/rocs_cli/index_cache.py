@@ -15,7 +15,6 @@ from rocs_cli.cache import cache_dir
 from rocs_cli.layers import LayerSpec
 from rocs_cli.model import OntDoc, iter_reference_md, load_doc
 
-
 _INDEX_SCHEMA = 1
 
 
@@ -66,7 +65,7 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _layer_desc(layer_spec: LayerSpec) -> dict:
+def _layer_desc(layer_spec: LayerSpec) -> dict[str, Any]:
     return {
         "name": layer_spec.name,
         "kind": layer_spec.kind,
@@ -83,7 +82,9 @@ def _cache_key(layers: list[LayerSpec]) -> str:
         "python": f"{sys.version_info.major}.{sys.version_info.minor}",
         "layers": [_layer_desc(layer_spec) for layer_spec in layers],
     }
-    return _sha256_bytes(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))[:24]
+    return _sha256_bytes(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    )[:24]
 
 
 def _cache_root(key: str) -> Path:
@@ -99,7 +100,7 @@ def _exclusive_lock(lock_path: Path) -> Iterator[None]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+", encoding="utf-8") as f:
         try:
-            import fcntl  # noqa: PLC0415
+            import fcntl
 
             fcntl.flock(f.fileno(), fcntl.LOCK_EX)
         except Exception:
@@ -107,7 +108,7 @@ def _exclusive_lock(lock_path: Path) -> Iterator[None]:
         yield
 
 
-def _load_cache_json(path: Path) -> dict | None:
+def _load_cache_json(path: Path) -> dict[str, Any] | None:
     if not path.exists():
         return None
     try:
@@ -119,7 +120,7 @@ def _load_cache_json(path: Path) -> dict | None:
     return data
 
 
-def _atomic_write_json(path: Path, data: dict) -> None:
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, sort_keys=True) + "\n", "utf-8")
@@ -130,7 +131,7 @@ def _relpath(layer: LayerSpec, path: Path) -> str:
     return path.relative_to(layer.src_root).as_posix()
 
 
-def _fingerprint(path: Path) -> dict:
+def _fingerprint(path: Path) -> dict[str, Any]:
     st = path.stat()
     mtime_ns = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)))
     ctime_ns = int(getattr(st, "st_ctime_ns", int(st.st_ctime * 1e9)))
@@ -200,7 +201,7 @@ def collect_docs_cached(layers: list[LayerSpec]) -> tuple[dict[str, OntDoc], dic
         relations: dict[str, OntDoc] = {}
 
         layer_maps: dict[str, dict[str, dict[str, Any]]] = {}
-        for layer, fname in zip(layers, want_layer_files, strict=True):
+        for fname in want_layer_files:
             p = layer_dir / fname
             data: dict[str, Any] = _load_cache_json(p) or {}
             raw_files = data.get("files")
@@ -219,8 +220,31 @@ def collect_docs_cached(layers: list[LayerSpec]) -> tuple[dict[str, OntDoc], dic
                 entry = layer_files.get(rel)
                 cached_doc: OntDoc | None = None
 
-                if isinstance(entry, dict):
-                    if entry.get("fingerprint") == fp:
+                if isinstance(entry, dict) and entry.get("fingerprint") == fp:
+                    fm = entry.get("fm")
+                    if not isinstance(fm, dict):
+                        fm = {}
+                    body = str(entry.get("body") or "")
+                    cached_doc = OntDoc(
+                        path=p,
+                        fm=fm,
+                        body=body,
+                        layer_name=layer.name,
+                        layer_kind=layer.kind,
+                    )
+                    hits += 1
+
+                if (
+                    (
+                        cached_doc is None
+                        and isinstance(entry, dict)
+                        and isinstance(entry.get("sha256"), str)
+                    )
+                    and isinstance(entry.get("fingerprint"), dict)
+                    and entry["fingerprint"].get("size") == fp.get("size")
+                ):
+                    digest = _sha256_file(p)
+                    if digest and digest == entry.get("sha256"):
                         fm = entry.get("fm")
                         if not isinstance(fm, dict):
                             fm = {}
@@ -232,36 +256,17 @@ def collect_docs_cached(layers: list[LayerSpec]) -> tuple[dict[str, OntDoc], dic
                             layer_name=layer.name,
                             layer_kind=layer.kind,
                         )
+                        entry["fingerprint"] = fp
                         hits += 1
-
-                if cached_doc is None and isinstance(entry, dict) and isinstance(entry.get("sha256"), str):
-                    if isinstance(entry.get("fingerprint"), dict) and entry["fingerprint"].get("size") == fp.get("size"):
-                        digest = _sha256_file(p)
-                        if digest and digest == entry.get("sha256"):
-                            fm = entry.get("fm")
-                            if not isinstance(fm, dict):
-                                fm = {}
-                            body = str(entry.get("body") or "")
-                            cached_doc = OntDoc(
-                                path=p,
-                                fm=fm,
-                                body=body,
-                                layer_name=layer.name,
-                                layer_kind=layer.kind,
-                            )
-                            entry["fingerprint"] = fp
-                            hits += 1
-                            verified += 1
-                            dirty_layers.add(fname)
+                        verified += 1
+                        dirty_layers.add(fname)
 
                 if cached_doc is None:
                     misses += 1
                     d = load_doc(p, layer=layer)
                     digest = ""
-                    try:
+                    with contextlib.suppress(OSError):
                         digest = _sha256_file(p)
-                    except OSError:
-                        pass
                     layer_files[rel] = {
                         "fingerprint": fp,
                         "sha256": digest,
@@ -277,13 +282,15 @@ def collect_docs_cached(layers: list[LayerSpec]) -> tuple[dict[str, OntDoc], dic
                 if cached_doc.ont_type == "concept":
                     if cached_doc.ont_id in concepts:
                         raise SystemExit(
-                            f"duplicate concept id {cached_doc.ont_id!r} in {p} (already in {concepts[cached_doc.ont_id].path})"
+                            f"duplicate concept id {cached_doc.ont_id!r} in {p} "
+                            f"(already in {concepts[cached_doc.ont_id].path})"
                         )
                     concepts[cached_doc.ont_id] = cached_doc
                 elif cached_doc.ont_type == "relation":
                     if cached_doc.ont_id in relations:
                         raise SystemExit(
-                            f"duplicate relation id {cached_doc.ont_id!r} in {p} (already in {relations[cached_doc.ont_id].path})"
+                            f"duplicate relation id {cached_doc.ont_id!r} in {p} "
+                            f"(already in {relations[cached_doc.ont_id].path})"
                         )
                     relations[cached_doc.ont_id] = cached_doc
                 else:
@@ -298,11 +305,14 @@ def collect_docs_cached(layers: list[LayerSpec]) -> tuple[dict[str, OntDoc], dic
         if dirty_meta:
             _atomic_write_json(meta_file, meta)
         for fname in sorted(dirty_layers):
-            _atomic_write_json(layer_dir / fname, {"schema_version": _INDEX_SCHEMA, "files": layer_maps[fname]})
+            _atomic_write_json(
+                layer_dir / fname, {"schema_version": _INDEX_SCHEMA, "files": layer_maps[fname]}
+            )
 
     if index_cache_debug():
         print(
-            f"rocs index-cache: key={key} hits={hits} misses={misses} verified={verified} reparsed={reparsed}",
+            f"rocs index-cache: key={key} hits={hits} misses={misses} "
+            f"verified={verified} reparsed={reparsed}",
             file=sys.stderr,
         )
 

@@ -113,11 +113,16 @@ Graph export:
 - For `excalidraw-cli` (external): use `--format excalidraw-cli-json`, then run `excalidraw-cli create <file> -o graph.excalidraw`.
 
 Tests:
-- Acceptance gate: `./scripts/ci/full.sh`
+- Acceptance gate: `./scripts/ci/full.sh`. If the system uv differs, use `uv run --no-project --with uv==0.12.17 -- env -u VIRTUAL_ENV ./scripts/ci/full.sh` to supply the pin without a global install.
 - Quick run with the system Node: `uv run --frozen python -m unittest discover -s tests -p 'test_*.py' -q`
-- Python 3.12 is pinned by `.python-version`; the exact Node the Decision 85 conformance tests require is pinned in `scripts/tool_versions.json`. `scripts/ci/full.sh` provisions that Node itself via `scripts/ensure-node.sh` (verified nodejs.org download, cached under `~/.cache/rocs/node`), so it passes regardless of the system Node. A bare `unittest` run uses the system Node, and the conformance tests fail if it differs from the pin. To move Node on purpose, change the pin and run the gate.
+- Source CI requires uv 0.12.17 on `PATH` and Python 3.14.x (`.python-version`). It rejects stale locks and uv configuration warnings, then runs locked Ruff lint and format checks, ty and pytest. See `docs/engineering.local.md` for scope.
+- `scripts/tool_versions.json` pins uv and the Decision 85 Node runtime. `scripts/ensure-node.sh` provisions the latter for CI (verified nodejs.org download cached under `~/.cache/rocs/node`). The quick run uses the system Node and fails conformance if it differs.
+
+Semantic compatibility:
+- Discovery and routing use Unicode 15.0 tables bundled with the CLI, not the interpreter's Unicode version. Receipts record the actual Python version and the algorithm's Unicode version. The current validators can read archived Python 3.12 identities, but archived v0 validators cannot read new receipts. Regenerate identity-bound evidence for the new runtime; do not relabel old receipts.
 
 Generated consumer wrappers:
+- Before adopting a new bootstrap, check the Linux system `python3` is at least 3.14. Wrappers use `/usr/local/bin:/usr/bin:/bin`, not the source environment. They do not need uv.
 - `scripts/rocs.sh` forwards arbitrary ROCS arguments and stdin through the sealed runtime without interpreting them.
   - When `ROCS_WORKSPACE_ROOT` is unset it defaults to the nearest ancestor containing every `<repo:...@ref>` layer the manifest names (else the repo root), and it exports `ROCS_RESOLVE_REFS=1` unless the caller sets `ROCS_RESOLVE_REFS=0`, so plain `./scripts/rocs.sh validate` checks every layer.
 - `scripts/ci/full.sh` is the separate fixed CI profile contract; caller arguments cannot change its cleanup → validate → build sequence.

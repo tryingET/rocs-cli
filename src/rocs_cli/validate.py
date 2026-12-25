@@ -1,14 +1,11 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from rocs_cli.layers import LayerSpec, manifest_candidates, manifest_path
-from rocs_cli.model import collect_docs, iter_md, relation_label_index
+from rocs_cli.model import OntDoc, collect_docs, iter_md, relation_label_index
 from rocs_cli.rules import Finding
-
-
-import re
-
 
 PLACEHOLDER_RE = re.compile(r"<[^>]+>")
 REF_LOCATOR_RE = re.compile(r"^<repo:([^@>]+)@([^>]+)>$")
@@ -43,7 +40,7 @@ _ALLOWED_RELATION_KEYS = {
 }
 
 
-def _ignored(ont: dict) -> set[str]:
+def _ignored(ont: dict[str, object]) -> set[str]:
     ig = ont.get("lint_ignore") or []
     if isinstance(ig, list):
         return {str(x) for x in ig}
@@ -61,7 +58,9 @@ def validate_repo_structure(repo_root: Path) -> list[Finding]:
     except Exception:
         manifest = None
     if manifest is None or not manifest.exists():
-        candidates = ", ".join(str(path.relative_to(repo_root)) for path in manifest_candidates(repo_root))
+        candidates = ", ".join(
+            str(path.relative_to(repo_root)) for path in manifest_candidates(repo_root)
+        )
         findings.append(
             Finding(
                 rule_id="STRUCT001",
@@ -80,7 +79,8 @@ def validate_layers_exist(layers: list[LayerSpec]) -> list[Finding]:
                 Finding(
                     rule_id="STRUCT010",
                     severity="error",
-                    message=f"layer {layer.name!r} missing src_root: {layer.src_root} (from {layer.origin})",
+                    message=f"layer {layer.name!r} missing src_root: {layer.src_root} "
+                    f"(from {layer.origin})",
                     path=str(layer.src_root),
                     layer=layer.name,
                 )
@@ -91,7 +91,7 @@ def validate_layers_exist(layers: list[LayerSpec]) -> list[Finding]:
                 Finding(
                     rule_id="STRUCT011",
                     severity="error",
-                    message=f"layer missing system4d.yaml: {layer.src_root/'system4d.yaml'}",
+                    message=f"layer missing system4d.yaml: {layer.src_root / 'system4d.yaml'}",
                     path=str(layer.src_root / "system4d.yaml"),
                     layer=layer.name,
                 )
@@ -127,9 +127,9 @@ def validate_reference_schema(
     *,
     strict_placeholders: bool,
     validate_deps: bool,
-    concepts: dict | None = None,
-    relations: dict | None = None,
-) -> tuple[list[Finding], dict]:
+    concepts: dict[str, OntDoc] | None = None,
+    relations: dict[str, OntDoc] | None = None,
+) -> tuple[list[Finding], dict[str, dict[str, int]]]:
     findings: list[Finding] = []
     if concepts is None or relations is None:
         concepts, relations = collect_docs(layers)
@@ -179,7 +179,7 @@ def validate_reference_schema(
                     message=f"invalid ont.id: {cid!r}",
                     path=str(cdoc.path),
                     layer=cdoc.layer_name,
-                )
+                ),
             )
         ont = cdoc.ont
         if validate_deps or cdoc.layer_kind == "path":
@@ -193,10 +193,14 @@ def validate_reference_schema(
                         message=f"unknown ont keys: {sorted(extra)}",
                         path=str(cdoc.path),
                         layer=cdoc.layer_name,
-                    )
+                    ),
                 )
             labels = ont.get("labels")
-            if not isinstance(labels, list) or not labels or not all(str(x).strip() for x in labels):
+            if (
+                not isinstance(labels, list)
+                or not labels
+                or not all(str(x).strip() for x in labels)
+            ):
                 add_doc_finding(
                     ignore,
                     Finding(
@@ -205,7 +209,7 @@ def validate_reference_schema(
                         message="ont.labels must be a non-empty list of strings",
                         path=str(cdoc.path),
                         layer=cdoc.layer_name,
-                    )
+                    ),
                 )
             desc = str(ont.get("description") or "").strip()
             if not desc:
@@ -217,7 +221,7 @@ def validate_reference_schema(
                         message="ont.description must be non-empty",
                         path=str(cdoc.path),
                         layer=cdoc.layer_name,
-                    )
+                    ),
                 )
         rels = ont.get("relations")
         if rels is None and cdoc.layer_kind != "path" and not validate_deps:
@@ -231,7 +235,7 @@ def validate_reference_schema(
                     message="ont.relations must be a list (use [])",
                     path=str(cdoc.path),
                     layer=cdoc.layer_name,
-                )
+                ),
             )
             continue
 
@@ -245,7 +249,7 @@ def validate_reference_schema(
                         message=f"relation edge must be mapping: {edge!r}",
                         path=str(cdoc.path),
                         layer=cdoc.layer_name,
-                    )
+                    ),
                 )
                 continue
             rtype = str(edge.get("type") or "")
@@ -259,7 +263,7 @@ def validate_reference_schema(
                         message=f"unknown relation type label: {rtype!r}",
                         path=str(cdoc.path),
                         layer=cdoc.layer_name,
-                    )
+                    ),
                 )
             if target and target not in concepts:
                 add_doc_finding(
@@ -270,7 +274,7 @@ def validate_reference_schema(
                         message=f"missing relation target concept: {target!r}",
                         path=str(cdoc.path),
                         layer=cdoc.layer_name,
-                    )
+                    ),
                 )
 
         status = str(ont.get("status") or "active")
@@ -283,7 +287,7 @@ def validate_reference_schema(
                     message="ont.status must be active|deprecated",
                     path=str(cdoc.path),
                     layer=cdoc.layer_name,
-                )
+                ),
             )
         if status == "deprecated":
             dep = ont.get("deprecated") or {}
@@ -296,7 +300,7 @@ def validate_reference_schema(
                         message="ont.deprecated must be mapping",
                         path=str(cdoc.path),
                         layer=cdoc.layer_name,
-                    )
+                    ),
                 )
             else:
                 for k in ("since", "replaced_by", "decision"):
@@ -309,7 +313,7 @@ def validate_reference_schema(
                                 message=f"deprecated requires ont.deprecated.{k}",
                                 path=str(cdoc.path),
                                 layer=cdoc.layer_name,
-                            )
+                            ),
                         )
                 rb = str(dep.get("replaced_by") or "")
                 if rb and rb not in concepts:
@@ -321,7 +325,7 @@ def validate_reference_schema(
                             message=f"deprecated replaced_by missing: {rb!r}",
                             path=str(cdoc.path),
                             layer=cdoc.layer_name,
-                        )
+                        ),
                     )
 
     for rid, rdoc in relations.items():
@@ -335,7 +339,7 @@ def validate_reference_schema(
                     message=f"invalid ont.id: {rid!r}",
                     path=str(rdoc.path),
                     layer=rdoc.layer_name,
-                )
+                ),
             )
         ont = rdoc.ont
         if validate_deps or rdoc.layer_kind == "path":
@@ -349,10 +353,14 @@ def validate_reference_schema(
                         message=f"unknown ont keys: {sorted(extra)}",
                         path=str(rdoc.path),
                         layer=rdoc.layer_name,
-                    )
+                    ),
                 )
             labels = ont.get("labels")
-            if not isinstance(labels, list) or not labels or not all(str(x).strip() for x in labels):
+            if (
+                not isinstance(labels, list)
+                or not labels
+                or not all(str(x).strip() for x in labels)
+            ):
                 add_doc_finding(
                     ignore,
                     Finding(
@@ -361,7 +369,7 @@ def validate_reference_schema(
                         message="ont.labels must be a non-empty list of strings",
                         path=str(rdoc.path),
                         layer=rdoc.layer_name,
-                    )
+                    ),
                 )
             desc = str(ont.get("description") or "").strip()
             if not desc:
@@ -373,7 +381,7 @@ def validate_reference_schema(
                         message="ont.description must be non-empty",
                         path=str(rdoc.path),
                         layer=rdoc.layer_name,
-                    )
+                    ),
                 )
 
         inv = ont.get("inverse")
@@ -391,7 +399,7 @@ def validate_reference_schema(
                         message=f"inverse label not defined: {inv!r}",
                         path=str(rdoc.path),
                         layer=rdoc.layer_name,
-                    )
+                    ),
                 )
             else:
                 inv_ids = sorted(rel_label_to_ids.get(inv) or [])
@@ -404,7 +412,7 @@ def validate_reference_schema(
                             message=f"inverse label ambiguous: {inv!r} -> {inv_ids}",
                             path=str(rdoc.path),
                             layer=rdoc.layer_name,
-                        )
+                        ),
                     )
                 else:
                     inv_doc = relations.get(inv_ids[0])
@@ -416,10 +424,11 @@ def validate_reference_schema(
                                 Finding(
                                     rule_id="REL022",
                                     severity="error",
-                                    message=f"inverse not reciprocal: {inv_ids[0]!r} missing inverse back to {labels}",
+                                    message=f"inverse not reciprocal: {inv_ids[0]!r} "
+                                    f"missing inverse back to {labels}",
                                     path=str(rdoc.path),
                                     layer=rdoc.layer_name,
-                                )
+                                ),
                             )
 
     # taxonomy cycles on is_a
@@ -448,8 +457,10 @@ def validate_reference_schema(
                 dfs(nxt)
             elif st == 1 and nxt in stack:
                 i = stack.index(nxt)
-                cycle = " -> ".join(stack[i:] + [nxt])
-                findings.append(Finding(rule_id="TAX001", severity="error", message=f"taxonomy cycle: {cycle}"))
+                cycle = " -> ".join([*stack[i:], nxt])
+                findings.append(
+                    Finding(rule_id="TAX001", severity="error", message=f"taxonomy cycle: {cycle}")
+                )
         stack.pop()
         state[n] = 2
 
@@ -463,14 +474,20 @@ def validate_reference_schema(
     return findings, meta
 
 
-def enforce_budget(concepts: dict, relations: dict, *, budget: int | None) -> tuple[bool, dict]:
+def enforce_budget(
+    concepts: dict[str, OntDoc], relations: dict[str, OntDoc], *, budget: int | None
+) -> tuple[bool, dict[str, object]]:
     edges = 0
     for cdoc in concepts.values():
         rels = cdoc.ont.get("relations") or []
         if isinstance(rels, list):
             edges += len([x for x in rels if isinstance(x, dict)])
     units = int(len(concepts) + len(relations) + edges)
-    payload = {"budget": budget, "units": units, "counts": {"concepts": len(concepts), "relations": len(relations), "edges": edges}}
+    payload = {
+        "budget": budget,
+        "units": units,
+        "counts": {"concepts": len(concepts), "relations": len(relations), "edges": edges},
+    }
     if budget is None:
         return True, payload
     return units <= int(budget), payload

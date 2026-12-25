@@ -1,8 +1,9 @@
 """Closed, versioned FCOS capability and repository-class registry."""
+
 from __future__ import annotations
 
+from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Mapping
 
 CAPABILITY_REGISTRY_VERSION = 1
 CAPABILITY_NAMES = ("rocs_cli_vendored", "ontology_manifest", "rocs_ci_gate")
@@ -17,11 +18,15 @@ CLASS_REQUIREMENTS: Mapping[str, Mapping[str, bool]] = MappingProxyType(
 )
 
 # Bootstrap details are part of the same closed class contract, not a second class registry.
-CLASS_BOOTSTRAP: Mapping[str, Mapping[str, object]] = MappingProxyType({
-    "required": MappingProxyType({"ontology_scaffold": "repo", "gate_mode": "advisory"}),
-    "optional": MappingProxyType({"ontology_scaffold": "none", "gate_mode": "inventory_only"}),
-    "ontology_repo": MappingProxyType({"ontology_scaffold": "ontology_repo", "gate_mode": "strict"}),
-})
+CLASS_BOOTSTRAP: Mapping[str, Mapping[str, object]] = MappingProxyType(
+    {
+        "required": MappingProxyType({"ontology_scaffold": "repo", "gate_mode": "advisory"}),
+        "optional": MappingProxyType({"ontology_scaffold": "none", "gate_mode": "inventory_only"}),
+        "ontology_repo": MappingProxyType(
+            {"ontology_scaffold": "ontology_repo", "gate_mode": "strict"}
+        ),
+    }
+)
 
 
 def class_policy(name: str) -> dict[str, object]:
@@ -29,6 +34,8 @@ def class_policy(name: str) -> dict[str, object]:
     if name not in CLASS_REQUIREMENTS or name not in CLASS_BOOTSTRAP:
         raise ValueError(f"unknown repository class: {name}")
     requirements = CLASS_REQUIREMENTS[name]
-    if tuple(requirements) != CAPABILITY_NAMES or any(type(v) is not bool for v in requirements.values()):
+    if tuple(requirements) != CAPABILITY_NAMES or any(
+        type(v) is not bool for v in requirements.values()
+    ):
         raise ValueError(f"malformed capability registry entry: {name}")
     return {**requirements, **CLASS_BOOTSTRAP[name]}

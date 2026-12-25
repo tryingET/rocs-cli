@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import time
@@ -27,10 +28,8 @@ def _dir_size_bytes(root: Path) -> int:
     total = 0
     for p in root.rglob("*"):
         if p.is_file():
-            try:
+            with contextlib.suppress(OSError):
                 total += p.stat().st_size
-            except OSError:
-                pass
     return total
 
 
