@@ -545,20 +545,26 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
             receipt_path = artifact / "VENDORED_HASHES.json"
             original_receipt = json.loads(receipt_path.read_text("utf-8"))
 
-            python_bin = shutil.which("python3", path="/usr/local/bin:/usr/bin:/bin")
-            if python_bin is None:
-                self.fail("system python3 not found on the verified launcher PATH")
-            native_result = subprocess.run(
-                [python_bin, "-I", "-S", "-B", "-c", "import _bisect; print(_bisect.__file__)"],
-                text=True,
-                capture_output=True,
-                check=True,
+            # Ask the generated launcher which extension exists in *its* ABI. The
+            # managed distribution links most modules (including _bisect) statically.
+            launcher = repo / "scripts/ci/full.sh"
+            prefix = launcher.read_text().split(" -c 'import os", 1)[0]
+            probe = repo / "scripts/ci/native-probe.sh"
+            probe.write_text(
+                prefix + " -c 'import importlib.util as u\n"
+                'for name in ("_bisect", "_dbm", "_tkinter"):\n'
+                "    spec = u.find_spec(name)\n"
+                '    if spec and spec.origin and spec.origin.endswith(".so"):\n'
+                "        print(spec.origin); break\n'\n"
             )
+            native_result = self._run(repo, "scripts/ci/native-probe.sh", "local-dev")
+            self.assertEqual(native_result.returncode, 0, native_result.stderr)
             native_origin = Path(native_result.stdout.strip())
-            self.assertTrue(native_origin.name.startswith("_bisect"))
-            native_package = artifact / "runtime/_bisect"
+            self.assertTrue(native_origin.is_file(), native_result.stdout)
+            module = native_origin.name.split(".", 1)[0]
+            native_package = artifact / "runtime" / module
             native_package.mkdir()
-            native_suffix = native_origin.name.removeprefix("_bisect")
+            native_suffix = native_origin.name.removeprefix(module)
             shutil.copy2(native_origin, native_package / f"__init__{native_suffix}")
 
             resource_text = "SEALED RESOURCE\n"
@@ -569,7 +575,7 @@ class Wave6ConsumerAdoptionTests(unittest.TestCase):
                 "import importlib.resources as _sealed_resources\n"
                 "import os as _sealed_os\n"
                 "from pathlib import Path as _SealedPath\n"
-                "import _bisect as _sealed_native\n"
+                f"import {module} as _sealed_native\n"
                 "_sealed_data = _sealed_resources.files('rocs_cli')"
                 ".joinpath('_sealed_probe.txt').read_text(encoding='utf-8')\n"
                 "_SealedPath(_sealed_os.environ['ROCS_SEALED_PROBE']).write_text(\n"

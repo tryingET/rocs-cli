@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -39,9 +40,16 @@ class PythonLaneTests(unittest.TestCase):
             node = scripts / "ensure-node.sh"
             node.write_text('#!/bin/sh\necho "$ROCS_REPO"\n')
             node.chmod(0o755)
+            broken = repo / "python3"
+            broken.write_text("#!/bin/sh\nexit 97\n")
+            broken.chmod(0o755)
             uv = repo / "uv"
             uv.write_text("""#!/bin/sh
 set -eu
+if [ "$*" = "python find --offline --system --no-project 3.14" ]; then
+  echo "$MANAGED_PYTHON"
+  exit 0
+fi
 echo "$*" >> "$LOG"
 if [ "$*" = "$FAIL" ]; then exit 7; fi
 case "$*" in
@@ -74,6 +82,7 @@ esac
                             **os.environ,
                             "PATH": f"{repo}:{os.environ['PATH']}",
                             "ROCS_REPO": str(repo),
+                            "MANAGED_PYTHON": sys.executable,
                             "PYTEST_ADDOPTS": "-k only_one",
                             "LOG": str(log),
                             "FAIL": failure,

@@ -14,9 +14,12 @@ ROCS_CMD="${ROCS_CMD:-uv run --frozen python -m rocs_cli}"
 workspace_root="${ROCS_WORKSPACE_ROOT:-$HOME/ai-society}"
 workspace_ref_mode="${ROCS_WORKSPACE_REF_MODE:-}"
 
+# Read pins without a project sync or download, even before the first uv run.
+python_bin="$(uv python find --offline --system --no-project 3.14 2>/dev/null || command -v python3)"
+
 if [[ -f "$ROCS_REPO/pyproject.toml" ]] && grep -q '^name = "rocs-cli"$' "$ROCS_REPO/pyproject.toml"; then
   cd -- "$ROCS_REPO"
-  uv_pin="$(python3 -c 'import json; print(json.load(open("scripts/tool_versions.json"))["uv"])')"
+  uv_pin="$("$python_bin" -I -S -B -c 'import json; print(json.load(open("scripts/tool_versions.json"))["uv"])')"
   [[ "$uv_pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid uv pin: $uv_pin" >&2; exit 2; }
   uv --version | grep -Ex "uv ${uv_pin//./[.]}( [(][^)]*[)])?" || {
     echo "source CI requires uv $uv_pin" >&2; exit 1;
@@ -79,7 +82,7 @@ clean_dist() {
     run_rocs cleanup --repo "$ROCS_REPO" >/dev/null
     return
   fi
-  python3 - "$ROCS_REPO" <<'PY'
+  "$python_bin" -I -S -B - "$ROCS_REPO" <<'PY'
 import os
 import shutil
 import stat

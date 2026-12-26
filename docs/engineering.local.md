@@ -40,8 +40,9 @@ CI. The release command itself still edits only the package and project versions
 ## Local choices relative to the py lane
 
 - Use the existing shell entry point instead of a Justfile. It also dispatches the
-  separate consumer workflow, which must stay offline and not require uv. Generated
-  wrappers run isolated system Python 3.14 or newer; check that before adoption.
+  separate consumer workflow, which must stay offline and not require uv. Source
+  scripts use offline `uv python find` to read pins before project sync, falling
+  back to `python3` when no 3.14 installation is visible.
 - Keep setuptools instead of switching to `uv_build`: its package-data declaration
   includes the manifest, README and lock needed for installed-wheel bootstrap. This
   CLI has no web service, database, deployment or OpenAPI surface.
@@ -54,6 +55,24 @@ CI. The release command itself still edits only the package and project versions
   They describe old executions, not a second supported interpreter. Ruff also skips
   generated embedded schema literals (tested against their archived originals),
   build metadata, build output and artifacts. Do not regenerate historical evidence.
+
+## Consumer interpreter
+
+Provision once with `uv python install 3.14` in the account's default Linux GNU
+store. Neither generated script invokes uv. Both resolve the stable 3.14 alias
+under the effective account's passwd home (`.local/share/uv/python`) and accept
+only the account-owned executable in a matching versioned install directory.
+The store and the fixed OS tools are trusted. Caller `HOME`, uv overrides, PATH
+and virtual environments do not select the interpreter. If the managed install
+is unavailable, `python3.14`, then `python3` on the fixed path can supply Python
+3.14 or newer. No compatible interpreter means a diagnostic, not a download.
+
+Run `./scripts/rocs.sh contracts` directly after bootstrap or convergence. A
+shared-checkout wrapper instead uses the source project's uv environment; an
+independently vendored version continues to use its own recorded runtime.
+`tests/test_launcher_selection.py` exercises both generated scripts without an
+OS Python. The consumer adoption tests also exercise actual Linux seal readback
+and native imports; some managed builds omit the symbolic fcntl constants.
 
 ## Semantic runtime identity
 

@@ -10,10 +10,10 @@ _DISPATCH_TOKEN = "__ROCS_DISPATCH__"
 _WORKSPACE_DEFAULT_TOKEN = "__ROCS_WORKSPACE_DEFAULT__"
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
-_WRAPPER = r"""#!/usr/bin/env bash
+_WRAPPER = r"""#!/bin/bash -p
 set -euo pipefail
 export PATH="/usr/local/bin:/usr/bin:/bin"
-unset PYTHONPATH PYTHONHOME LD_PRELOAD LD_LIBRARY_PATH
+unset CDPATH ENV BASH_ENV PYTHONPATH PYTHONHOME LD_PRELOAD LD_LIBRARY_PATH
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 owner_repo="$(cd -- "$script_dir/__ROCS_OWNER_REL__" && pwd)"
 repo="${ROCS_REPO:-$owner_repo}"
@@ -21,7 +21,25 @@ artifact="$owner_repo/tools/rocs-cli"
 export ROCS_REPO="$repo"
 __ROCS_WORKSPACE_DEFAULT__
 export PYTHONDONTWRITEBYTECODE=1
-exec python3 -I -S -B -c 'import os
+# Trust the account's default uv store, never a caller-selected HOME, uv, or venv.
+python_bin=""
+if entry="$(getent passwd "$EUID" 2>/dev/null)"; then
+  IFS=: read -r _ _ _ _ _ home _ <<<"$entry"
+  store="$home/.local/share/uv/python"
+  target="linux-$(uname -m)-gnu"
+  alias="$store/cpython-3.14-$target/bin/python3.14"
+  resolved="$(realpath -e -- "$alias" 2>/dev/null || true)"
+  if [[ $home == /* && $resolved == "$store/"* && -f $resolved && -O $resolved && -x $resolved &&
+        ${resolved#"$store/"} =~ ^cpython-3\.14\.[0-9]+-$target/bin/python3\.14$ ]]; then
+    python_bin="$resolved"
+  fi
+fi
+if [[ -z $python_bin ]]; then
+  python_bin="$(type -P python3.14 || type -P python3)" || {
+    echo 'ROCS needs Python 3.14 or newer; provision with uv python install 3.14' >&2; exit 1;
+  }
+fi
+exec "$python_bin" -I -S -B -c 'import os
 with os.fdopen(3, "r", encoding="utf-8") as f:
     s = f.read()
 exec(compile(s, "<rocs-sealed-launcher>", "exec"))' "$repo" "$artifact" "$@" 3<<'PY'
@@ -48,13 +66,14 @@ def _fail(message: str) -> SystemExit:
 
 
 if sys.version_info < (3, 14):
-    raise _fail("system Python 3.14 or newer is required")
+    raise _fail("Python 3.14 or newer required; provision with uv python install 3.14")
 
 _RECEIPT = "VENDORED_HASHES.json"
 _TRUSTED_RECEIPT_SHA256 = "__ROCS_VENDORED_LOCK_SHA256__"
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-_SEALS = fcntl.F_SEAL_SEAL | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_WRITE
+# Linux UAPI (linux/fcntl.h); standalone CPython can omit the symbolic constants.
+_ADD_SEALS, _GET_SEALS, _SEALS = 1033, 1034, 0x0F  # seal, shrink, grow, write
 _ACTIVE_CHILD = 0
 _PENDING_SIGNAL = 0
 _HANDLED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -154,15 +173,19 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[written:]
 
 
-def _sealed_memfd(name: str, data: bytes) -> int:
+def _new_memfd(name: str) -> int:
     if not hasattr(os, "memfd_create") or not hasattr(os, "MFD_ALLOW_SEALING"):
         raise ValueError("sealed anonymous runtime is unsupported")
-    fd = os.memfd_create(name, os.MFD_ALLOW_SEALING | getattr(os, "MFD_CLOEXEC", 0))
+    return os.memfd_create(name, os.MFD_ALLOW_SEALING | getattr(os, "MFD_CLOEXEC", 0))
+
+
+def _sealed_memfd(name: str, data: bytes) -> int:
+    fd = _new_memfd(name)
     try:
         _write_all(fd, data)
         os.fsync(fd)
-        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, _SEALS)
-        if fcntl.fcntl(fd, fcntl.F_GET_SEALS) & _SEALS != _SEALS:
+        fcntl.fcntl(fd, _ADD_SEALS, _SEALS)
+        if fcntl.fcntl(fd, _GET_SEALS) & _SEALS != _SEALS:
             raise ValueError(f"private runtime seal failed: {name}")
         os.lseek(fd, 0, os.SEEK_SET)
         digest = hashlib.sha256()
@@ -181,11 +204,7 @@ def _sealed_memfd(name: str, data: bytes) -> int:
 
 
 def _private_archive(files: dict[tuple[str, ...], bytes]) -> int:
-    if not hasattr(os, "memfd_create") or not hasattr(os, "MFD_ALLOW_SEALING"):
-        raise ValueError("sealed anonymous runtime is unsupported")
-    fd = os.memfd_create(
-        "rocs-verified-archive", os.MFD_ALLOW_SEALING | getattr(os, "MFD_CLOEXEC", 0)
-    )
+    fd = _new_memfd("rocs-verified-archive")
     try:
         with os.fdopen(os.dup(fd), "w+b") as handle:
             with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_STORED) as archive:
@@ -195,8 +214,8 @@ def _private_archive(files: dict[tuple[str, ...], bytes]) -> int:
                     archive.writestr(info, files[parts])
             handle.flush()
             os.fsync(handle.fileno())
-        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, _SEALS)
-        if fcntl.fcntl(fd, fcntl.F_GET_SEALS) & _SEALS != _SEALS:
+        fcntl.fcntl(fd, _ADD_SEALS, _SEALS)
+        if fcntl.fcntl(fd, _GET_SEALS) & _SEALS != _SEALS:
             raise ValueError("private runtime archive seal failed")
         with os.fdopen(os.dup(fd), "rb") as handle:
             with zipfile.ZipFile(handle, "r") as archive:

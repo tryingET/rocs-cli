@@ -7,7 +7,9 @@
 set -euo pipefail
 
 repo="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"])' "$repo/scripts/tool_versions.json")"
+# Read pins without a project sync or download, even before the first uv run.
+python_bin="$(uv python find --offline --system --no-project 3.14 2>/dev/null || command -v python3)"
+version="$("$python_bin" -I -S -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"])' "$repo/scripts/tool_versions.json")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: invalid node pin: $version" >&2; exit 2; }
 
 case "$(uname -s)-$(uname -m)" in
